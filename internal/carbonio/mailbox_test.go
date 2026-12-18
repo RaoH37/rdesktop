@@ -1,0 +1,184 @@
+package carbonio
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// mailServer simule un serveur Carbonio : SOAP sur /service/soap (réponse
+// choisie selon la requête) et REST sur /service/home.
+type mailServer struct {
+	t       *testing.T
+	soap    map[string]string // nom de requête → fichier de testdata
+	status  int               // code HTTP des réponses SOAP (200 par défaut)
+	last    map[string]any    // contenu de la dernière requête SOAP
+	cookie  string            // cookie reçu par le dernier appel REST
+	restURL string            // dernière URL REST
+}
+
+func newMailServer(t *testing.T) (*mailServer, *httptest.Server) {
+	ms := &mailServer{t: t, soap: map[string]string{}, status: 200}
+	srv := httptest.NewServer(ms)
+	t.Cleanup(srv.Close)
+	return ms, srv
+}
+
+func (ms *mailServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/service/home/") {
+		ms.restURL = r.URL.RequestURI()
+		if c, err := r.Cookie("ZM_AUTH_TOKEN"); err == nil {
+			ms.cookie = c.Value
+		}
+		switch r.URL.Query().Get("id") {
+		case "512":
+			io.WriteString(w, "From: alice@example.test\r\nSubject: test\r\n\r\ncorps\r\n")
+		case "401":
+			w.WriteHeader(http.StatusUnauthorized)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+		return
+	}
+	raw, _ := io.ReadAll(r.Body)
+	var env struct{ Body map[string]map[string]any }
+	json.Unmarshal(raw, &env)
+	for name, content := range env.Body {
+		ms.last = content
+		file, ok := ms.soap[name]
+		if !ok {
+			ms.t.Errorf("requête inattendue %s", name)
+			w.WriteHeader(500)
+			return
+		}
+		body, err := os.ReadFile("testdata/" + file)
+		if err != nil {
+			ms.t.Fatal(err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(ms.status)
+		w.Write(body)
+	}
+}
+
+func testMailbox(srv *httptest.Server) *Mailbox {
+	c := &Client{HTTP: srv.Client()}
+	return c.Mailbox(srv.URL+"/service/soap", Token{Raw: "tok123"})
+}
+
+func TestFolders(t *testing.T) {
+	ms, srv := newMailServer(t)
+	ms.soap["GetFolderRequest"] = "getfolder.json"
+
+	fs, err := testMailbox(srv).Folders(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, f := range fs {
+		ids = append(ids, f.ID)
+	}
+	// Ni racine, ni contacts, ni point de montage, ni recherche.
+	if !slices.Equal(ids, []string{"2", "257", "3", "260"}) {
+		t.Fatalf("dossiers = %v", ids)
+	}
+	inbox := fs[0]
+	if inbox.Name != "Inbox" || inbox.ParentID != "1" || inbox.Count != 42 || inbox.Unread != 3 || inbox.ModSeq != 5100 {
+		t.Fatalf("Inbox = %+v", inbox)
+	}
+	if fs[1].ParentID != "2" || fs[1].ModSeq != 4800 {
+		t.Fatalf("Projets = %+v", fs[1])
+	}
+	if ms.last["view"] != "message" {
+		t.Fatalf("requête = %v", ms.last)
+	}
+}
+
+func TestSearch(t *testing.T) {
+	ms, srv := newMailServer(t)
+	ms.soap["SearchRequest"] = "search_modseq.json"
+
+	page, err := testMailbox(srv).Search(context.Background(), ModifiedSinceQuery("2", 4900), 0, 5000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"query": `inid:"2" modseq:>4900`, "resultMode": "MODSEQ",
+		"sortBy": "dateDesc", "types": "message", "limit": float64(MaxPageSize)}
+	for k, v := range want {
+		if ms.last[k] != v {
+			t.Errorf("requête[%s] = %v, attendu %v", k, ms.last[k], v)
+		}
+	}
+	if !page.More || len(page.Messages) != 2 {
+		t.Fatalf("page = %+v", page)
+	}
+	m := page.Messages[0]
+	if m.ID != "512" || m.FolderID != "2" || m.Flags != "ua" || m.ModSeq != 5100 || m.Rev != 5090 ||
+		m.Subject != "Réunion de lundi" || !m.Date.Equal(time.UnixMilli(1765000000000)) {
+		t.Fatalf("message = %+v", m)
+	}
+	if m.From != (Address{Name: "Alice Martin", Email: "alice@example.test"}) ||
+		len(m.To) != 1 || m.To[0].Email != "carol@example.test" || len(m.Cc) != 1 {
+		t.Fatalf("adresses = %+v / %+v / %+v", m.From, m.To, m.Cc)
+	}
+}
+
+func TestSearchIDs(t *testing.T) {
+	ms, srv := newMailServer(t)
+	ms.soap["SearchRequest"] = "search_ids.json"
+
+	ids, more, err := testMailbox(srv).SearchIDs(context.Background(), InFolderQuery("2"), 1000, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if more || !slices.Equal(ids, []string{"512", "498"}) {
+		t.Fatalf("ids = %v, more = %v", ids, more)
+	}
+	if ms.last["resultMode"] != "IDS" || ms.last["offset"] != float64(1000) {
+		t.Fatalf("requête = %v", ms.last)
+	}
+}
+
+func TestContent(t *testing.T) {
+	ms, srv := newMailServer(t)
+	mb := testMailbox(srv)
+	ctx := context.Background()
+
+	r, err := mb.Content(ctx, "512")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(r)
+	r.Close()
+	if !strings.Contains(string(body), "Subject: test") {
+		t.Fatalf("contenu = %q", body)
+	}
+	if ms.cookie != "tok123" || !strings.Contains(ms.restURL, "id=512") {
+		t.Fatalf("cookie = %q, url = %q", ms.cookie, ms.restURL)
+	}
+
+	if _, err := mb.Content(ctx, "999"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("message absent : %v", err)
+	}
+	if _, err := mb.Content(ctx, "401"); !errors.Is(err, ErrAuthExpired) {
+		t.Fatalf("token refusé : %v", err)
+	}
+}
+
+func TestAuthExpired(t *testing.T) {
+	ms, srv := newMailServer(t)
+	ms.soap["GetFolderRequest"] = "fault_auth_expired.json"
+	ms.status = 500
+
+	if _, err := testMailbox(srv).Folders(context.Background()); !errors.Is(err, ErrAuthExpired) {
+		t.Fatalf("err = %v", err)
+	}
+}

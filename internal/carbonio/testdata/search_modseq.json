@@ -1,0 +1,11 @@
+{"Header":{"context":{"_jsns":"urn:zimbra"}},
+ "Body":{"SearchResponse":{"_jsns":"urn:zimbraMail","sortBy":"dateDesc","offset":0,"more":true,"m":[
+  {"id":"512","l":"2","cid":"-512","f":"ua","t":"","ms":5100,"rev":5090,"d":1765000000000,"s":2048,
+   "su":"Réunion de lundi","fr":"Bonjour, la réunion est déplacée…",
+   "e":[{"t":"f","a":"alice@example.test","p":"Alice Martin","d":"Alice"},
+        {"t":"t","a":"carol@example.test","d":"carol"},
+        {"t":"c","a":"dan@example.test","p":"Dan","d":"Dan"}]},
+  {"id":"498","l":"2","cid":"-498","f":"","ms":4950,"rev":4940,"d":1764900000000,"s":1024,
+   "su":"Facture","fr":"Veuillez trouver…",
+   "e":[{"t":"f","a":"billing@example.test","d":"billing"}]}
+ ]}}}

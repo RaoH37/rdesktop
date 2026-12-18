@@ -1,0 +1,451 @@
+package sync
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/RaoH37/rdesktop/internal/carbonio"
+	"github.com/RaoH37/rdesktop/internal/store"
+	"github.com/RaoH37/rdesktop/internal/vault"
+)
+
+var now = time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+
+// fakeServer est une boîte Carbonio en mémoire qui tient à jour i4ms et
+// modseq comme le serveur.
+type fakeServer struct {
+	seq      int
+	nextID   int
+	folders  map[string]*carbonio.Folder
+	messages map[string]*carbonio.Message
+
+	calls       map[string]int
+	expireNext  bool // le prochain appel répond ErrAuthExpired
+	unreachable bool
+}
+
+func newFakeServer() *fakeServer {
+	s := &fakeServer{nextID: 1000, folders: map[string]*carbonio.Folder{},
+		messages: map[string]*carbonio.Message{}, calls: map[string]int{}}
+	s.addFolder("2", "1", "Inbox")
+	s.addFolder("5", "1", "Sent")
+	return s
+}
+
+func (s *fakeServer) bump(folderIDs ...string) int {
+	s.seq++
+	for _, id := range folderIDs {
+		if f := s.folders[id]; f != nil {
+			f.ModSeq = s.seq
+		}
+	}
+	return s.seq
+}
+
+func (s *fakeServer) addFolder(id, parent, name string) {
+	s.folders[id] = &carbonio.Folder{ID: id, ParentID: parent, Name: name, View: "message"}
+	s.bump()
+}
+
+func (s *fakeServer) add(folder string, age time.Duration, subject string) string {
+	s.nextID++
+	id := strconv.Itoa(s.nextID)
+	s.messages[id] = &carbonio.Message{
+		ID: id, FolderID: folder, Date: now.Add(-age), Flags: "u", Subject: subject,
+		Fragment: "extrait " + subject, Size: 100,
+		From: carbonio.Address{Name: "Alice", Email: "alice@example.test"},
+		To:   []carbonio.Address{{Email: "bob@example.test"}},
+		Rev:  s.seq + 1, ModSeq: s.bump(folder),
+	}
+	return id
+}
+
+func (s *fakeServer) setFlags(id, flags string) {
+	m := s.messages[id]
+	m.Flags = flags
+	m.ModSeq = s.bump(m.FolderID)
+}
+
+func (s *fakeServer) move(id, folder string) {
+	m := s.messages[id]
+	old := m.FolderID
+	m.FolderID = folder
+	m.ModSeq = s.bump(old, folder)
+}
+
+func (s *fakeServer) remove(id string) {
+	m := s.messages[id]
+	delete(s.messages, id)
+	s.bump(m.FolderID)
+}
+
+func (s *fakeServer) removeFolder(id string) {
+	for mid, m := range s.messages {
+		if m.FolderID == id {
+			delete(s.messages, mid)
+		}
+	}
+	delete(s.folders, id)
+	s.bump()
+}
+
+func (s *fakeServer) check(name string) error {
+	s.calls[name]++
+	if s.unreachable {
+		return carbonio.ErrUnreachable
+	}
+	if s.expireNext {
+		s.expireNext = false
+		return carbonio.ErrAuthExpired
+	}
+	return nil
+}
+
+func (s *fakeServer) Folders(ctx context.Context) ([]carbonio.Folder, error) {
+	if err := s.check("Folders"); err != nil {
+		return nil, err
+	}
+	var out []carbonio.Folder
+	for _, f := range s.folders {
+		c := *f
+		c.Count = 0
+		for _, m := range s.messages {
+			if m.FolderID == f.ID {
+				c.Count++
+			}
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+var queryRE = regexp.MustCompile(`^inid:"([^"]+)"(?: modseq:>(\d+))?$`)
+
+func (s *fakeServer) match(query string) []*carbonio.Message {
+	sub := queryRE.FindStringSubmatch(query)
+	if sub == nil {
+		panic("requête inattendue : " + query)
+	}
+	since, _ := strconv.Atoi(sub[2])
+	var out []*carbonio.Message
+	for _, m := range s.messages {
+		if m.FolderID == sub[1] && m.ModSeq > since {
+			out = append(out, m)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Date.After(out[j].Date) })
+	return out
+}
+
+func page[T any](all []T, offset, limit int) ([]T, bool) {
+	if offset >= len(all) {
+		return nil, false
+	}
+	end := min(offset+limit, len(all))
+	return all[offset:end], end < len(all)
+}
+
+func (s *fakeServer) Search(ctx context.Context, query string, offset, limit int) (carbonio.Page, error) {
+	if err := s.check("Search"); err != nil {
+		return carbonio.Page{}, err
+	}
+	ms, more := page(s.match(query), offset, limit)
+	p := carbonio.Page{More: more}
+	for _, m := range ms {
+		p.Messages = append(p.Messages, *m)
+	}
+	return p, nil
+}
+
+func (s *fakeServer) SearchIDs(ctx context.Context, query string, offset, limit int) ([]string, bool, error) {
+	if err := s.check("SearchIDs"); err != nil {
+		return nil, false, err
+	}
+	ms, more := page(s.match(query), offset, limit)
+	var ids []string
+	for _, m := range ms {
+		ids = append(ids, m.ID)
+	}
+	return ids, more, nil
+}
+
+func (s *fakeServer) Content(ctx context.Context, id string) (io.ReadCloser, error) {
+	if err := s.check("Content"); err != nil {
+		return nil, err
+	}
+	m, ok := s.messages[id]
+	if !ok {
+		return nil, carbonio.ErrNotFound
+	}
+	return io.NopCloser(strings.NewReader("Subject: " + m.Subject + "\r\n\r\ncorps " + id)), nil
+}
+
+type fixture struct {
+	srv      *fakeServer
+	engine   *Engine
+	connects []bool // valeur de renew à chaque connexion
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	dir := t.TempDir()
+	mb, err := store.OpenMailbox(filepath.Join(dir, "account.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { mb.Close() })
+	v, _, err := vault.Create("pw", 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mailDir := filepath.Join(dir, "mail")
+	os.Mkdir(mailDir, 0o700)
+
+	f := &fixture{srv: newFakeServer()}
+	f.engine = &Engine{
+		Mailbox: mb, Vault: v, MailDir: mailDir, BodyDays: 30, PageSize: 100,
+		Now: func() time.Time { return now },
+		Connect: func(ctx context.Context, renew bool) (Remote, error) {
+			f.connects = append(f.connects, renew)
+			return f.srv, nil
+		},
+	}
+	return f
+}
+
+func (f *fixture) run(t *testing.T) Result {
+	t.Helper()
+	res, err := f.engine.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+// assertSame vérifie que la base locale reflète le serveur (dossier,
+// drapeaux, objet de chaque message).
+func (f *fixture) assertSame(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	want, got := map[string]string{}, map[string]string{}
+	for _, m := range f.srv.messages {
+		want[m.ID] = m.FolderID + "|" + m.Flags + "|" + m.Subject
+	}
+	folders, err := LoadFolders(ctx, f.engine.Mailbox, f.engine.Vault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(folders) != len(f.srv.folders) {
+		t.Fatalf("%d dossiers locaux, %d sur le serveur", len(folders), len(f.srv.folders))
+	}
+	for _, fo := range folders {
+		if fo.Name != f.srv.folders[fo.ID].Name {
+			t.Fatalf("dossier %s : nom %q", fo.ID, fo.Name)
+		}
+		hs, err := LoadHeaders(ctx, f.engine.Mailbox, f.engine.Vault, fo.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, h := range hs {
+			got[h.ID] = h.FolderID + "|" + h.Flags + "|" + h.Subject
+			if i > 0 && h.Date.After(hs[i-1].Date) {
+				t.Fatal("en-têtes mal triés")
+			}
+		}
+	}
+	if fmt.Sprint(want) != fmt.Sprint(got) {
+		t.Fatalf("base locale différente du serveur\nserveur : %v\nlocal   : %v", want, got)
+	}
+}
+
+func TestFirstSync(t *testing.T) {
+	f := newFixture(t)
+	for i := range 250 { // 3 pages
+		f.srv.add("2", time.Duration(i)*time.Hour, fmt.Sprintf("objet %d", i))
+	}
+	recent := f.srv.add("5", time.Hour, "envoyé récent")
+	old := f.srv.add("5", 60*24*time.Hour, "envoyé ancien")
+
+	res := f.run(t)
+	f.assertSame(t)
+	if res.Updated != 252 {
+		t.Fatalf("en-têtes = %d", res.Updated)
+	}
+	// 30 jours : 30*24 > 249 h, donc les 250 de Inbox + 1 récent.
+	if res.Bodies != 251 || res.BodyErrors != 0 {
+		t.Fatalf("contenus = %d, erreurs = %d", res.Bodies, res.BodyErrors)
+	}
+
+	ctx := context.Background()
+	mb, v := f.engine.Mailbox, f.engine.Vault
+	if m, _ := mb.GetMessage(ctx, old); m.HasBody() {
+		t.Fatal("contenu d'un message ancien téléchargé")
+	}
+	if m, _ := mb.GetMessage(ctx, recent); !m.HasBody() {
+		t.Fatal("contenu d'un message récent absent")
+	}
+
+	// Sur disque : rien en clair. En lecture : le .eml d'origine.
+	raw, err := os.ReadFile(emlPath(f.engine.MailDir, recent))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte("envoyé récent")) || bytes.Contains(raw, []byte("corps")) {
+		t.Fatal("le .eml est stocké en clair")
+	}
+	r, err := OpenBody(v, f.engine.MailDir, recent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(r)
+	r.Close()
+	if string(body) != "Subject: envoyé récent\r\n\r\ncorps "+recent {
+		t.Fatalf("contenu = %q", body)
+	}
+	m, _ := mb.GetMessage(ctx, recent)
+	if bytes.Contains(m.Subject, []byte("envoyé")) || bytes.Contains(m.Sender, []byte("alice")) {
+		t.Fatal("en-tête stocké en clair")
+	}
+	if _, err := OpenBody(v, f.engine.MailDir, old); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("contenu absent : %v", err)
+	}
+}
+
+func TestIncrementalSync(t *testing.T) {
+	f := newFixture(t)
+	a := f.srv.add("2", time.Hour, "a")
+	b := f.srv.add("2", 2*time.Hour, "b")
+	c := f.srv.add("2", 3*time.Hour, "c")
+	d := f.srv.add("5", 4*time.Hour, "d")
+	f.run(t)
+
+	// Sans changement : seul GetFolderRequest part.
+	f.srv.calls = map[string]int{}
+	res := f.run(t)
+	if f.srv.calls["Search"]+f.srv.calls["SearchIDs"]+f.srv.calls["Content"] != 0 || res != (Result{}) {
+		t.Fatalf("appels sans changement = %v, résultat %+v", f.srv.calls, res)
+	}
+
+	f.srv.addFolder("257", "2", "Projets")
+	e := f.srv.add("2", 0, "e")
+	f.srv.setFlags(a, "f")
+	f.srv.move(b, "257")
+	f.srv.remove(c)
+	f.srv.remove(d)
+
+	f.srv.calls = map[string]int{}
+	res = f.run(t)
+	f.assertSame(t)
+	if res.Deleted != 2 || res.Bodies != 1 {
+		t.Fatalf("résultat = %+v", res)
+	}
+	// Le déplacement garde le contenu déjà téléchargé.
+	if m, _ := f.engine.Mailbox.GetMessage(context.Background(), b); !m.HasBody() || m.FolderID != "257" {
+		t.Fatalf("message déplacé = %+v", m)
+	}
+	for _, id := range []string{c, d} {
+		if _, err := os.Stat(emlPath(f.engine.MailDir, id)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("le .eml du message supprimé %s reste", id)
+		}
+	}
+	if _, err := os.Stat(emlPath(f.engine.MailDir, e)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFolderRemoved(t *testing.T) {
+	f := newFixture(t)
+	f.srv.addFolder("257", "2", "Projets")
+	id := f.srv.add("257", time.Hour, "x")
+	f.srv.add("2", time.Hour, "y")
+	f.run(t)
+
+	f.srv.removeFolder("257")
+	f.run(t)
+	f.assertSame(t)
+	if _, err := os.Stat(emlPath(f.engine.MailDir, id)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("le .eml d'un dossier supprimé reste")
+	}
+}
+
+// Un message manquant localement sans que i4ms ait changé (pagination
+// décalée pendant un parcours) est rattrapé grâce au nombre de messages.
+func TestMissingMessageRecovered(t *testing.T) {
+	f := newFixture(t)
+	id := f.srv.add("2", time.Hour, "a")
+	f.srv.add("2", 2*time.Hour, "b")
+	f.run(t)
+
+	if err := f.engine.Mailbox.DeleteMessages(context.Background(), []string{id}); err != nil {
+		t.Fatal(err)
+	}
+	f.run(t)
+	f.assertSame(t)
+}
+
+func TestAuthExpiredReconnects(t *testing.T) {
+	f := newFixture(t)
+	f.srv.add("2", time.Hour, "a")
+	f.run(t)
+
+	f.srv.expireNext = true
+	f.srv.add("2", 0, "b")
+	f.run(t)
+	f.assertSame(t)
+	if !slices.Equal(f.connects, []bool{false, true}) {
+		t.Fatalf("connexions = %v", f.connects)
+	}
+}
+
+func TestUnreachableThenResume(t *testing.T) {
+	f := newFixture(t)
+	f.srv.add("2", time.Hour, "a")
+	f.srv.unreachable = true
+	if _, err := f.engine.Run(context.Background()); !errors.Is(err, carbonio.ErrUnreachable) {
+		t.Fatalf("err = %v", err)
+	}
+	f.srv.unreachable = false
+	f.run(t)
+	f.assertSame(t)
+}
+
+func TestLoopReportsStatus(t *testing.T) {
+	f := newFixture(t)
+	f.srv.add("2", time.Hour, "a")
+	changed := make(chan struct{}, 10)
+	f.engine.OnChange = func() { changed <- struct{}{} }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	statuses := make(chan Status, 10)
+	done := make(chan struct{})
+	go func() {
+		f.engine.Loop(ctx, time.Hour, nil, func(s Status) { statuses <- s })
+		close(done)
+	}()
+	if s := <-statuses; !s.Running {
+		t.Fatalf("premier état = %+v", s)
+	}
+	s := <-statuses
+	if s.Running || s.Err != nil || !s.LastSync.Equal(now) || s.Result.Updated != 1 {
+		t.Fatalf("état après la passe = %+v", s)
+	}
+	select {
+	case <-changed:
+	default:
+		t.Fatal("OnChange non appelé")
+	}
+	cancel()
+	<-done
+}

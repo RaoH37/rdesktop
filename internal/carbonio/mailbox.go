@@ -1,0 +1,218 @@
+package carbonio
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"time"
+
+	"github.com/RaoH37/gosoap/v2/zimbraConnector"
+	"github.com/RaoH37/gosoap/v2/zimbraMail"
+	"github.com/RaoH37/gosoap/v2/zmailbox"
+)
+
+var (
+	// ErrAuthExpired : le token n'est plus accepté, il faut se reconnecter.
+	ErrAuthExpired = errors.New("session expirée")
+	// ErrNotFound : l'élément n'existe plus sur le serveur.
+	ErrNotFound = errors.New("élément introuvable sur le serveur")
+)
+
+// Codes de faute signalant un token expiré ou absent.
+const (
+	faultAuthExpired  = "service.AUTH_EXPIRED"
+	faultAuthRequired = "service.AUTH_REQUIRED"
+	faultNoSuchMsg    = "mail.NO_SUCH_MSG"
+)
+
+// MaxPageSize : le serveur plafonne limit à 1000 résultats par page.
+const MaxPageSize = 1000
+
+// rootFolderID : dossier racine de la boîte, jamais affiché.
+const rootFolderID = "1"
+
+// Folder est un dossier de mails, à plat (ParentID donne l'arborescence).
+type Folder struct {
+	ID       string
+	ParentID string
+	Name     string
+	View     string
+	Flags    string
+	Unread   int
+	Count    int // n : nombre de messages
+	ModSeq   int // i4ms : change à chaque entrée, sortie ou changement de drapeau
+}
+
+// Address est une adresse email avec son nom affiché.
+type Address struct {
+	Name  string `json:"n,omitempty"`
+	Email string `json:"e"`
+}
+
+// Message est l'en-tête d'un message, tel que renvoyé par SearchRequest.
+type Message struct {
+	ID       string
+	FolderID string
+	Date     time.Time
+	Size     int64
+	Flags    string // u non lu, f suivi, a pièce jointe, r répondu, w transféré, d brouillon
+	Tags     string
+	ModSeq   int
+	Rev      int
+	Subject  string
+	Fragment string
+	From     Address
+	To       []Address
+	Cc       []Address
+}
+
+// Page est une page de résultats de recherche.
+type Page struct {
+	Messages []Message
+	More     bool
+}
+
+// Mailbox est une boîte authentifiée par un token.
+type Mailbox struct {
+	zm *zmailbox.ZMailbox
+}
+
+// Mailbox renvoie une boîte authentifiée par token. Pas d'appel réseau.
+func (c *Client) Mailbox(soapURL string, token Token) *Mailbox {
+	timeout := c.Timeout
+	if timeout == 0 {
+		timeout = 60 * time.Second
+	}
+	opts := []zmailbox.ZMailboxOption{
+		zmailbox.WithToken(token.Raw),
+		zmailbox.WithUserAgent("monapp"),
+		zmailbox.WithTimeout(timeout),
+	}
+	if c.HTTP != nil {
+		opts = append(opts, zmailbox.WithHTTPClient(c.HTTP))
+	}
+	return &Mailbox{zm: zmailbox.New(soapURL, opts...)}
+}
+
+// Folders renvoie les dossiers de mails, à plat, sans la racine ni les
+// dossiers partagés (points de montage) ni les dossiers de recherche.
+func (m *Mailbox) Folders(ctx context.Context) ([]Folder, error) {
+	resp, err := m.zm.WithContext(ctx).GetFolderRequest(zimbraMail.FolderViewMessage)
+	if err != nil {
+		return nil, mapMailError(ctx, err)
+	}
+	var out []Folder
+	var walk func(fs []zimbraMail.FolderResponse)
+	walk = func(fs []zimbraMail.FolderResponse) {
+		for _, f := range fs {
+			if f.ID != rootFolderID && isMailView(f.View) {
+				out = append(out, Folder{
+					ID: f.ID, ParentID: f.ParentID, Name: f.Name, View: f.View, Flags: f.Flags,
+					Unread: f.UnRead, Count: f.Count, ModSeq: f.ImapModSeq,
+				})
+			}
+			walk(f.Folders)
+		}
+	}
+	walk(resp.Content.Folders)
+	return out, nil
+}
+
+// isMailView : vue vide (dossiers système) ou "message".
+func isMailView(v string) bool {
+	return v == "" || v == string(zimbraMail.FolderViewMessage)
+}
+
+// Search renvoie une page de messages correspondant à query, du plus récent
+// au plus ancien, avec leur modseq.
+func (m *Mailbox) Search(ctx context.Context, query string, offset, limit int) (Page, error) {
+	resp, err := m.zm.WithContext(ctx).SearchRequest([]string{zimbraMail.SearchTypeMessage},
+		offset, min(limit, MaxPageSize), query, func(r *zimbraMail.SearchRequest) {
+			r.Content.ResultMode = zimbraMail.ResultModeModseq
+			r.Content.SortBy = zimbraMail.SortByDateDesc
+		})
+	if err != nil {
+		return Page{}, mapMailError(ctx, err)
+	}
+	page := Page{More: bool(resp.Content.More), Messages: make([]Message, 0, len(resp.Content.Messages))}
+	for _, mi := range resp.Content.Messages {
+		page.Messages = append(page.Messages, convertMessage(mi))
+	}
+	return page, nil
+}
+
+// SearchIDs renvoie une page d'ID de messages correspondant à query.
+func (m *Mailbox) SearchIDs(ctx context.Context, query string, offset, limit int) (ids []string, more bool, err error) {
+	resp, err := m.zm.WithContext(ctx).SearchRequest([]string{zimbraMail.SearchTypeMessage},
+		offset, min(limit, MaxPageSize), query, func(r *zimbraMail.SearchRequest) {
+			r.Content.ResultMode = zimbraMail.ResultModeIDs
+			r.Content.SortBy = zimbraMail.SortByDateDesc
+		})
+	if err != nil {
+		return nil, false, mapMailError(ctx, err)
+	}
+	return resp.Content.IDs(), bool(resp.Content.More), nil
+}
+
+// Content ouvre le contenu brut (.eml) d'un message, en flux. L'appelant
+// doit le fermer ; ctx borne toute la lecture.
+func (m *Mailbox) Content(ctx context.Context, id string) (io.ReadCloser, error) {
+	r, err := m.zm.WithContext(ctx).GetMessageContent(id)
+	if err != nil {
+		return nil, mapMailError(ctx, err)
+	}
+	return r, nil
+}
+
+// InFolderQuery : messages du dossier id (sous-dossiers exclus).
+func InFolderQuery(id string) string { return zimbraMail.InFolderQuery(id) }
+
+// ModifiedSinceQuery : messages du dossier id modifiés après modseq.
+func ModifiedSinceQuery(id string, modseq int) string {
+	return zimbraMail.InFolderQuery(id) + " " + zimbraMail.ModifiedSinceQuery(modseq)
+}
+
+func convertMessage(mi zimbraMail.MessageInfo) Message {
+	msg := Message{
+		ID: mi.ID, FolderID: mi.FolderID, Date: time.UnixMilli(mi.Date), Size: mi.Size,
+		Flags: mi.Flags, Tags: mi.Tags, ModSeq: mi.ModifiedSequence, Rev: mi.Revision,
+		Subject: string(mi.Subject), Fragment: string(mi.Fragment),
+	}
+	for _, e := range mi.Emails {
+		a := Address{Name: e.Personal, Email: e.Address}
+		switch e.Type {
+		case zimbraMail.EmailAddressFrom:
+			msg.From = a
+		case zimbraMail.EmailAddressTo:
+			msg.To = append(msg.To, a)
+		case zimbraMail.EmailAddressCc:
+			msg.Cc = append(msg.Cc, a)
+		}
+	}
+	return msg
+}
+
+// mapMailError complète mapError avec les cas des appels de boîte.
+func mapMailError(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	var httpErr *zimbraConnector.HTTPError
+	if errors.As(err, &httpErr) {
+		switch httpErr.StatusCode {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return fmt.Errorf("%w: %w", ErrAuthExpired, err)
+		case http.StatusNotFound:
+			return fmt.Errorf("%w: %w", ErrNotFound, err)
+		}
+	}
+	switch zimbraConnector.FaultCode(err) {
+	case faultAuthExpired, faultAuthRequired:
+		return fmt.Errorf("%w: %w", ErrAuthExpired, err)
+	case faultNoSuchMsg:
+		return fmt.Errorf("%w: %w", ErrNotFound, err)
+	}
+	return mapError(ctx, err)
+}

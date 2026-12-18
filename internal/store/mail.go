@@ -1,0 +1,283 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+)
+
+// Folder est une ligne de la table folders. Name est chiffré.
+type Folder struct {
+	ID           string
+	ParentID     string
+	Name         []byte
+	View         string
+	Flags        string
+	Unread       int
+	Count        int
+	ServerModSeq int
+	SyncedModSeq int
+}
+
+// Message est une ligne de la table messages. Subject, Sender, Recipients et
+// Fragment sont chiffrés. Date est en millisecondes depuis l'epoch.
+// BodyRev vaut -1 quand le .eml n'est pas téléchargé.
+type Message struct {
+	ID         string
+	FolderID   string
+	Date       int64
+	Size       int64
+	Flags      string
+	Tags       string
+	ModSeq     int
+	Rev        int
+	Subject    []byte
+	Sender     []byte
+	Recipients []byte
+	Fragment   []byte
+	BodyRev    int
+}
+
+// HasBody indique si le .eml de la révision courante est stocké.
+func (m Message) HasBody() bool { return m.BodyRev >= 0 && m.BodyRev == m.Rev }
+
+// MessageRef identifie un message et sa révision.
+type MessageRef struct {
+	ID  string
+	Rev int
+}
+
+// ListFolders renvoie tous les dossiers.
+func (m *Mailbox) ListFolders(ctx context.Context) ([]Folder, error) {
+	rows, err := m.sql.QueryContext(ctx, `
+SELECT id, parent_id, name, view, flags, unread, count, server_modseq, synced_modseq
+FROM folders ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Folder
+	for rows.Next() {
+		var f Folder
+		if err := rows.Scan(&f.ID, &f.ParentID, &f.Name, &f.View, &f.Flags,
+			&f.Unread, &f.Count, &f.ServerModSeq, &f.SyncedModSeq); err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+// ReplaceFolders enregistre la liste complète des dossiers du serveur :
+// insère ou met à jour chacun (sans toucher à synced_modseq), puis supprime
+// les dossiers absents de la liste avec leurs messages. Renvoie les ID des
+// messages supprimés, pour effacer leurs fichiers.
+func (m *Mailbox) ReplaceFolders(ctx context.Context, folders []Folder) (removed []string, err error) {
+	tx, err := m.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	keep := make(map[string]bool, len(folders))
+	for _, f := range folders {
+		keep[f.ID] = true
+		if _, err := tx.ExecContext(ctx, `
+INSERT INTO folders(id, parent_id, name, view, flags, unread, count, server_modseq)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+	parent_id = excluded.parent_id, name = excluded.name, view = excluded.view,
+	flags = excluded.flags, unread = excluded.unread, count = excluded.count,
+	server_modseq = excluded.server_modseq`,
+			f.ID, f.ParentID, f.Name, f.View, f.Flags, f.Unread, f.Count, f.ServerModSeq); err != nil {
+			return nil, err
+		}
+	}
+
+	ids, err := queryStrings(ctx, tx, `SELECT id FROM folders`)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if keep[id] {
+			continue
+		}
+		msgs, err := queryStrings(ctx, tx, `SELECT id FROM messages WHERE folder_id = ?`, id)
+		if err != nil {
+			return nil, err
+		}
+		removed = append(removed, msgs...)
+		if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE folder_id = ?`, id); err != nil {
+			return nil, err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM folders WHERE id = ?`, id); err != nil {
+			return nil, err
+		}
+	}
+	return removed, tx.Commit()
+}
+
+// SetFolderSynced enregistre jusqu'où les messages d'un dossier sont à jour.
+func (m *Mailbox) SetFolderSynced(ctx context.Context, id string, modseq int) error {
+	_, err := m.sql.ExecContext(ctx, `UPDATE folders SET synced_modseq = ? WHERE id = ?`, modseq, id)
+	return err
+}
+
+// UpsertMessages insère ou met à jour des en-têtes. body_rev est conservé :
+// le contenu stocké reste valable tant que la révision ne change pas.
+func (m *Mailbox) UpsertMessages(ctx context.Context, msgs []Message) error {
+	if len(msgs) == 0 {
+		return nil
+	}
+	tx, err := m.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.PrepareContext(ctx, `
+INSERT INTO messages(id, folder_id, date, size, flags, tags, modseq, rev, subject, sender, recipients, fragment)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+	folder_id = excluded.folder_id, date = excluded.date, size = excluded.size,
+	flags = excluded.flags, tags = excluded.tags, modseq = excluded.modseq, rev = excluded.rev,
+	subject = excluded.subject, sender = excluded.sender,
+	recipients = excluded.recipients, fragment = excluded.fragment`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, x := range msgs {
+		if _, err := stmt.ExecContext(ctx, x.ID, x.FolderID, x.Date, x.Size, x.Flags, x.Tags,
+			x.ModSeq, x.Rev, x.Subject, x.Sender, x.Recipients, x.Fragment); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// FolderMessageIDs renvoie les ID des messages d'un dossier.
+func (m *Mailbox) FolderMessageIDs(ctx context.Context, folderID string) ([]string, error) {
+	return queryStrings(ctx, m.sql, `SELECT id FROM messages WHERE folder_id = ?`, folderID)
+}
+
+// CountMessages renvoie le nombre de messages d'un dossier.
+func (m *Mailbox) CountMessages(ctx context.Context, folderID string) (int, error) {
+	var n int
+	err := m.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE folder_id = ?`, folderID).Scan(&n)
+	return n, err
+}
+
+// DeleteMessages supprime des messages.
+func (m *Mailbox) DeleteMessages(ctx context.Context, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	tx, err := m.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, id := range ids {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE id = ?`, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+const messageColumns = `id, folder_id, date, size, flags, tags, modseq, rev,
+	subject, sender, recipients, fragment, COALESCE(body_rev, -1)`
+
+func scanMessage(rows *sql.Rows) (Message, error) {
+	var x Message
+	err := rows.Scan(&x.ID, &x.FolderID, &x.Date, &x.Size, &x.Flags, &x.Tags, &x.ModSeq, &x.Rev,
+		&x.Subject, &x.Sender, &x.Recipients, &x.Fragment, &x.BodyRev)
+	return x, err
+}
+
+// ListMessages renvoie les messages d'un dossier, du plus récent au plus ancien.
+func (m *Mailbox) ListMessages(ctx context.Context, folderID string) ([]Message, error) {
+	rows, err := m.sql.QueryContext(ctx,
+		`SELECT `+messageColumns+` FROM messages WHERE folder_id = ? ORDER BY date DESC, id`, folderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Message
+	for rows.Next() {
+		x, err := scanMessage(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
+// GetMessage renvoie un message, ErrNotFound s'il n'existe pas.
+func (m *Mailbox) GetMessage(ctx context.Context, id string) (Message, error) {
+	rows, err := m.sql.QueryContext(ctx, `SELECT `+messageColumns+` FROM messages WHERE id = ?`, id)
+	if err != nil {
+		return Message{}, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return Message{}, err
+		}
+		return Message{}, ErrNotFound
+	}
+	return scanMessage(rows)
+}
+
+// MessagesWithoutBody renvoie, du plus récent au plus ancien, les messages
+// reçus depuis since (ms) dont le .eml de la révision courante manque.
+func (m *Mailbox) MessagesWithoutBody(ctx context.Context, since int64, limit int) ([]MessageRef, error) {
+	rows, err := m.sql.QueryContext(ctx, `
+SELECT id, rev FROM messages
+WHERE date >= ? AND (body_rev IS NULL OR body_rev <> rev)
+ORDER BY date DESC LIMIT ?`, since, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MessageRef
+	for rows.Next() {
+		var r MessageRef
+		if err := rows.Scan(&r.ID, &r.Rev); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// SetBodyRev enregistre la révision du .eml stocké (-1 : plus de fichier).
+func (m *Mailbox) SetBodyRev(ctx context.Context, id string, rev int) error {
+	var v any = rev
+	if rev < 0 {
+		v = nil
+	}
+	_, err := m.sql.ExecContext(ctx, `UPDATE messages SET body_rev = ? WHERE id = ?`, v, id)
+	return err
+}
+
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+func queryStrings(ctx context.Context, q querier, query string, args ...any) ([]string, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}

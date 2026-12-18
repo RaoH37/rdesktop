@@ -1,52 +1,32 @@
-// Package ui contient l'interface Fyne de l'application.
 package ui
 
+// Fenêtre de démonstration des composants (menu Aide > Démo des composants).
+// Elle sert de référence pour les composants maison : thème, tooltip,
+// drag'n'drop, menu contextuel.
+
 import (
-	"context"
 	"fmt"
 	"image/color"
 	"strconv"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/app"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/widget"
-
-	"github.com/RaoH37/rdesktop/internal/store"
 )
 
-const appID = "com.example.monapp"
-
-// Run crée l'application, affiche la fenêtre de démonstration et bloque
-// jusqu'à sa fermeture.
-func Run(st *store.Store, dbPath string) {
-	a := app.NewWithID(appID)
-	th := newAppTheme()
-	a.Settings().SetTheme(th) // point 1 : thème custom appliqué à toute l'appli
-
-	w := a.NewWindow("monapp — démonstration")
-	w.Resize(fyne.NewSize(760, 620))
-	w.SetContent(buildDemo(w, st, th, dbPath))
-	w.ShowAndRun()
+// showDemo ouvre la fenêtre de démonstration.
+func showDemo(a fyne.App, th *appTheme) {
+	w := a.NewWindow("Démo des composants")
+	w.Resize(fyne.NewSize(760, 560))
+	w.SetContent(buildDemo(w, th))
+	w.Show()
 }
 
-func buildDemo(w fyne.Window, st *store.Store, th *appTheme, dbPath string) fyne.CanvasObject {
-	ctx := context.Background()
+func buildDemo(w fyne.Window, th *appTheme) fyne.CanvasObject {
 	ov := newOverlay()
 
-	// ── Compteur de lancements : lu dans SQLite (incrémenté par main) ──
-	launches := "?"
-	if v, ok, err := st.GetPref(ctx, store.LaunchCountKey); err != nil {
-		launches = "erreur : " + err.Error()
-	} else if ok {
-		launches = v
-	}
-	header := container.NewVBox(
-		widget.NewLabelWithStyle("Lancements : "+launches, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		widget.NewLabel("Base : "+dbPath),
-		widget.NewLabel("Police : "+th.fontName()),
-	)
+	header := widget.NewLabel("Police : " + th.fontName())
 
 	// ── Point 2 : un bouton ──
 	clicks := 0
@@ -58,31 +38,16 @@ func buildDemo(w fyne.Window, st *store.Store, th *appTheme, dbPath string) fyne
 	button.Importance = widget.HighImportance // couleur Primary du thème
 
 	// ── Point 3 : une modale (dialog custom) ──
-	// Le nom saisi est enregistré dans preferences : écriture UI -> SQLite.
 	greeting := widget.NewLabel("")
-	if name, ok, _ := st.GetPref(ctx, "user_name"); ok {
-		greeting.SetText("Bonjour " + name)
-	}
 	modalBtn := widget.NewButton("Ouvrir la modale", func() {
 		entry := widget.NewEntry()
 		entry.SetPlaceHolder("Votre nom")
-		if name, ok, _ := st.GetPref(ctx, "user_name"); ok {
-			entry.SetText(name)
-		}
-		content := container.NewVBox(
-			widget.NewLabel("Ce nom sera enregistré dans SQLite."),
-			entry,
-		)
-		d := dialog.NewCustomConfirm("Modale personnalisée", "Enregistrer", "Annuler", content,
+		d := dialog.NewCustomConfirm("Modale personnalisée", "Valider", "Annuler",
+			container.NewVBox(widget.NewLabel("Comment vous appelez-vous ?"), entry),
 			func(ok bool) {
-				if !ok {
-					return
+				if ok {
+					greeting.SetText("Bonjour " + entry.Text)
 				}
-				if err := st.SetPref(ctx, "user_name", entry.Text); err != nil {
-					dialog.ShowError(err, w)
-					return
-				}
-				greeting.SetText("Bonjour " + entry.Text)
 			}, w)
 		d.Resize(fyne.NewSize(380, 0)) // hauteur 0 => hauteur minimale
 		d.Show()

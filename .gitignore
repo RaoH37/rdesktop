@@ -17,3 +17,7 @@ coverage.*
 .idea/
 .vscode/
 .DS_Store
+
+# Espace de travail local (sources de gosoap sur le disque)
+go.work
+go.work.sum

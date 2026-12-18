@@ -23,6 +23,7 @@ var (
 	colPrimary    = color.NRGBA{R: 0xf2, G: 0x8c, B: 0x38, A: 0xff} // orange
 	colHover      = color.NRGBA{R: 0x3a, G: 0x44, B: 0x58, A: 0xff}
 	colSeparator  = color.NRGBA{R: 0x3a, G: 0x42, B: 0x52, A: 0xff}
+	colBorder     = color.NRGBA{R: 0x6a, G: 0x74, B: 0x88, A: 0xff} // bords de champs, radios, cases
 )
 
 type appTheme struct {
@@ -85,8 +86,10 @@ func (t *appTheme) Color(name fyne.ThemeColorName, _ fyne.ThemeVariant) color.Co
 		return colHover
 	case theme.ColorNameSelection:
 		return color.NRGBA{R: 0xf2, G: 0x8c, B: 0x38, A: 0x55}
-	case theme.ColorNameSeparator, theme.ColorNameInputBorder:
+	case theme.ColorNameSeparator:
 		return colSeparator
+	case theme.ColorNameInputBorder:
+		return colBorder
 	}
 	// Tout le reste : thème par défaut, variante sombre pour rester cohérent.
 	return theme.DefaultTheme().Color(name, theme.VariantDark)

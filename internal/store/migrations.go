@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"time"
 )
@@ -14,7 +15,36 @@ type migration struct {
 	sql     string
 }
 
-var migrations = []migration{
+// appMigrations : schéma de app.db.
+var appMigrations = []migration{
+	{
+		version: 1,
+		name:    "accounts",
+		sql: `
+CREATE TABLE preferences (
+	key   TEXT PRIMARY KEY,
+	value TEXT
+);
+
+-- Un compte Carbonio. L'email et l'URL restent en clair : ils sont affichés
+-- avant le déverrouillage. wrapped_key est la DEK chiffrée par le mot de passe.
+CREATE TABLE accounts (
+	id           TEXT PRIMARY KEY,
+	email        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+	soap_url     TEXT NOT NULL,
+	mail_dir     TEXT NOT NULL,
+	kdf_algo     TEXT NOT NULL,
+	kdf_iter     INTEGER NOT NULL,
+	kdf_salt     BLOB NOT NULL,
+	wrapped_key  BLOB NOT NULL,
+	created_at   INTEGER NOT NULL,
+	last_used_at INTEGER NOT NULL DEFAULT 0
+);`,
+	},
+}
+
+// accountMigrations : schéma de account.db.
+var accountMigrations = []migration{
 	{
 		version: 1,
 		name:    "init",
@@ -22,6 +52,12 @@ var migrations = []migration{
 CREATE TABLE preferences (
 	key   TEXT PRIMARY KEY,
 	value TEXT
+);
+
+-- Valeurs sensibles (authToken…), toujours chiffrées par la DEK du compte.
+CREATE TABLE secrets (
+	key   TEXT PRIMARY KEY,
+	value BLOB NOT NULL
 );
 
 CREATE TABLE sync_queue (
@@ -39,13 +75,53 @@ CREATE TABLE sync_state (
 	value TEXT
 );`,
 	},
+	{
+		version: 2,
+		name:    "folders_messages",
+		sql: `
+-- Dossiers de mails. name est chiffré par la DEK.
+-- server_modseq : i4ms renvoyé par le dernier GetFolderRequest ;
+-- synced_modseq : i4ms jusqu'où les messages du dossier sont à jour
+-- (0 = jamais synchronisé).
+CREATE TABLE folders (
+	id            TEXT PRIMARY KEY,
+	parent_id     TEXT NOT NULL DEFAULT '',
+	name          BLOB NOT NULL,
+	view          TEXT NOT NULL DEFAULT '',
+	flags         TEXT NOT NULL DEFAULT '',
+	unread        INTEGER NOT NULL DEFAULT 0,
+	count         INTEGER NOT NULL DEFAULT 0,
+	server_modseq INTEGER NOT NULL DEFAULT 0,
+	synced_modseq INTEGER NOT NULL DEFAULT 0
+);
+
+-- En-têtes des messages. subject, sender, recipients et fragment sont
+-- chiffrés ; date (ms), taille, drapeaux et tags restent en clair pour trier.
+-- body_rev : révision du .eml stocké, NULL s'il n'est pas téléchargé.
+CREATE TABLE messages (
+	id         TEXT PRIMARY KEY,
+	folder_id  TEXT NOT NULL,
+	date       INTEGER NOT NULL,
+	size       INTEGER NOT NULL DEFAULT 0,
+	flags      TEXT NOT NULL DEFAULT '',
+	tags       TEXT NOT NULL DEFAULT '',
+	modseq     INTEGER NOT NULL DEFAULT 0,
+	rev        INTEGER NOT NULL DEFAULT 0,
+	subject    BLOB,
+	sender     BLOB,
+	recipients BLOB,
+	fragment   BLOB,
+	body_rev   INTEGER
+);
+CREATE INDEX idx_messages_folder_date ON messages(folder_id, date DESC);
+CREATE INDEX idx_messages_date ON messages(date DESC);`,
+	},
 }
 
-// migrate applique, dans l'ordre, les migrations dont la version n'est pas
-// encore enregistrée dans schema_migrations. Chaque migration tourne dans sa
-// propre transaction : en cas d'échec, la base reste dans l'état précédent.
-func (s *Store) migrate(ctx context.Context) error {
-	if _, err := s.db.ExecContext(ctx, `
+// migrate applique dans l'ordre les migrations pas encore enregistrées dans
+// schema_migrations, chacune dans sa propre transaction.
+func migrate(ctx context.Context, db *sql.DB, migrations []migration) error {
+	if _, err := db.ExecContext(ctx, `
 CREATE TABLE IF NOT EXISTS schema_migrations (
 	version    INTEGER PRIMARY KEY,
 	name       TEXT NOT NULL,
@@ -54,25 +130,23 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 		return fmt.Errorf("création de schema_migrations: %w", err)
 	}
 
-	var current int
-	if err := s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&current); err != nil {
-		return fmt.Errorf("lecture de la version du schéma: %w", err)
+	current, err := schemaVersion(ctx, db)
+	if err != nil {
+		return err
 	}
-
 	for _, m := range migrations {
 		if m.version <= current {
 			continue
 		}
-		if err := s.apply(ctx, m); err != nil {
+		if err := apply(ctx, db, m); err != nil {
 			return fmt.Errorf("migration %d (%s): %w", m.version, m.name, err)
 		}
 	}
 	return nil
 }
 
-func (s *Store) apply(ctx context.Context, m migration) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+func apply(ctx context.Context, db *sql.DB, m migration) error {
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -89,10 +163,8 @@ func (s *Store) apply(ctx context.Context, m migration) error {
 	return tx.Commit()
 }
 
-// SchemaVersion renvoie la dernière version de migration appliquée.
-func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
+func schemaVersion(ctx context.Context, db *sql.DB) (int, error) {
 	var v int
-	err := s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&v)
+	err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&v)
 	return v, err
 }

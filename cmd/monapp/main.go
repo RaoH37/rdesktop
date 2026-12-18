@@ -1,11 +1,13 @@
-// Commande monapp : point d'entrée de l'application desktop.
+// Commande monapp : point d'entrée du client desktop Carbonio.
 package main
 
 import (
-	"context"
 	"log"
 
+	"github.com/RaoH37/rdesktop/internal/account"
+	"github.com/RaoH37/rdesktop/internal/carbonio"
 	"github.com/RaoH37/rdesktop/internal/store"
+	appsync "github.com/RaoH37/rdesktop/internal/sync"
 	"github.com/RaoH37/rdesktop/internal/ui"
 )
 
@@ -16,22 +18,20 @@ func main() {
 }
 
 func run() error {
-	path, err := store.DefaultPath()
+	root, err := store.DefaultRoot()
 	if err != nil {
 		return err
 	}
-
-	// Ouverture + migrations au démarrage.
-	st, err := store.Open(path)
+	client := &carbonio.Client{}
+	svc, err := account.Open(root, client)
 	if err != nil {
 		return err
 	}
-	defer st.Close()
-
-	if _, err := st.IncrementLaunchCount(context.Background()); err != nil {
-		return err
+	svc.Remote = func(soapURL string, token carbonio.Token) appsync.Remote {
+		return client.Mailbox(soapURL, token)
 	}
+	defer svc.Close()
 
-	ui.Run(st, path) // bloque jusqu'à la fermeture de la fenêtre
+	ui.Run(svc) // bloque jusqu'à la fermeture de la fenêtre
 	return nil
 }

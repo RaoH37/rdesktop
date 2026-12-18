@@ -1,0 +1,152 @@
+package sync
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/RaoH37/rdesktop/internal/carbonio"
+	"github.com/RaoH37/rdesktop/internal/store"
+	"github.com/RaoH37/rdesktop/internal/vault"
+)
+
+// Address est une adresse email avec son nom affiché.
+type Address = carbonio.Address
+
+// Folder est un dossier déchiffré, prêt à afficher.
+type Folder struct {
+	ID       string
+	ParentID string
+	Name     string
+	Unread   int
+	Count    int
+}
+
+// Header est l'en-tête déchiffré d'un message, prêt à afficher.
+type Header struct {
+	ID       string
+	FolderID string
+	Date     time.Time
+	Size     int64
+	Flags    string
+	From     Address
+	To       []Address
+	Cc       []Address
+	Subject  string
+	Fragment string
+	HasBody  bool // .eml disponible hors ligne
+}
+
+// Unread, Flagged, HasAttachment, Replied, Draft : lecture des drapeaux Carbonio.
+func (h Header) Unread() bool        { return strings.Contains(h.Flags, "u") }
+func (h Header) Flagged() bool       { return strings.Contains(h.Flags, "f") }
+func (h Header) HasAttachment() bool { return strings.Contains(h.Flags, "a") }
+func (h Header) Replied() bool       { return strings.Contains(h.Flags, "r") }
+func (h Header) Draft() bool         { return strings.Contains(h.Flags, "d") }
+
+// recipients est la forme sérialisée (puis chiffrée) des destinataires.
+type recipients struct {
+	To []Address `json:"to,omitempty"`
+	Cc []Address `json:"cc,omitempty"`
+}
+
+// Chaque valeur chiffrée a un aad qui l'identifie : une valeur recopiée
+// ailleurs dans la base ne se déchiffre pas.
+func folderAAD(id string) string         { return "folder:" + id + ":name" }
+func messageAAD(id, field string) string { return "message:" + id + ":" + field }
+func emlAAD(id string) []byte            { return []byte("eml:" + id) }
+
+func sealFolder(v *vault.Vault, f carbonio.Folder) store.Folder {
+	return store.Folder{
+		ID: f.ID, ParentID: f.ParentID, Name: v.SealString(f.Name, folderAAD(f.ID)),
+		View: f.View, Flags: f.Flags, Unread: f.Unread, Count: f.Count, ServerModSeq: f.ModSeq,
+	}
+}
+
+func sealMessage(v *vault.Vault, m carbonio.Message) (store.Message, error) {
+	from, err := json.Marshal(m.From)
+	if err != nil {
+		return store.Message{}, err
+	}
+	rcpt, err := json.Marshal(recipients{To: m.To, Cc: m.Cc})
+	if err != nil {
+		return store.Message{}, err
+	}
+	return store.Message{
+		ID: m.ID, FolderID: m.FolderID, Date: m.Date.UnixMilli(), Size: m.Size,
+		Flags: m.Flags, Tags: m.Tags, ModSeq: m.ModSeq, Rev: m.Rev,
+		Subject:    v.SealString(m.Subject, messageAAD(m.ID, "subject")),
+		Sender:     v.Seal(from, []byte(messageAAD(m.ID, "sender"))),
+		Recipients: v.Seal(rcpt, []byte(messageAAD(m.ID, "recipients"))),
+		Fragment:   v.SealString(m.Fragment, messageAAD(m.ID, "fragment")),
+	}, nil
+}
+
+func openHeader(v *vault.Vault, m store.Message) (Header, error) {
+	h := Header{ID: m.ID, FolderID: m.FolderID, Date: time.UnixMilli(m.Date), Size: m.Size,
+		Flags: m.Flags, HasBody: m.HasBody()}
+	var err error
+	if h.Subject, err = v.OpenString(m.Subject, messageAAD(m.ID, "subject")); err != nil {
+		return h, fmt.Errorf("message %s, objet: %w", m.ID, err)
+	}
+	if h.Fragment, err = v.OpenString(m.Fragment, messageAAD(m.ID, "fragment")); err != nil {
+		return h, fmt.Errorf("message %s, extrait: %w", m.ID, err)
+	}
+	from, err := v.Open(m.Sender, []byte(messageAAD(m.ID, "sender")))
+	if err != nil {
+		return h, fmt.Errorf("message %s, expéditeur: %w", m.ID, err)
+	}
+	if err := json.Unmarshal(from, &h.From); err != nil {
+		return h, fmt.Errorf("message %s, expéditeur: %w", m.ID, err)
+	}
+	raw, err := v.Open(m.Recipients, []byte(messageAAD(m.ID, "recipients")))
+	if err != nil {
+		return h, fmt.Errorf("message %s, destinataires: %w", m.ID, err)
+	}
+	var r recipients
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return h, fmt.Errorf("message %s, destinataires: %w", m.ID, err)
+	}
+	h.To, h.Cc = r.To, r.Cc
+	return h, nil
+}
+
+// LoadFolders lit et déchiffre les dossiers de la base locale.
+func LoadFolders(ctx context.Context, mb *store.Mailbox, v *vault.Vault) ([]Folder, error) {
+	rows, err := mb.ListFolders(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Folder, 0, len(rows))
+	for _, f := range rows {
+		name, err := v.OpenString(f.Name, folderAAD(f.ID))
+		if err != nil {
+			return nil, fmt.Errorf("dossier %s: %w", f.ID, err)
+		}
+		out = append(out, Folder{ID: f.ID, ParentID: f.ParentID, Name: name, Unread: f.Unread, Count: f.Count})
+	}
+	return out, nil
+}
+
+// LoadHeaders lit et déchiffre les en-têtes d'un dossier, du plus récent au
+// plus ancien.
+func LoadHeaders(ctx context.Context, mb *store.Mailbox, v *vault.Vault, folderID string) ([]Header, error) {
+	rows, err := mb.ListMessages(ctx, folderID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Header, 0, len(rows))
+	for _, m := range rows {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		h, err := openHeader(v, m)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, nil
+}

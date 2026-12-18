@@ -1,0 +1,251 @@
+# CLAUDE.md — rdesktop
+
+Client desktop natif (Linux / Windows / macOS) pour la messagerie **Carbonio**
+(Zextras, dérivé de Zimbra). Go + Fyne v2 + SQLite.
+
+Langue : échanges, commentaires de code, messages de commit et README **en français**.
+Identifiants Go (types, fonctions, variables) en anglais.
+
+## Commandes
+
+```bash
+go run ./cmd/monapp                               # lancer en dev
+go build -ldflags="-s -w" -o monapp ./cmd/monapp  # binaire de release
+go vet ./... && go test ./...                     # doit passer avant tout commit
+gofmt -l .                                        # doit ne rien afficher
+```
+
+Données locales : `os.UserConfigDir()/monapp/` (`~/.config/monapp/` sous Linux), voir « Multi-comptes ».
+Paquets Ubuntu pour compiler : `gcc libgl1-mesa-dev libxcursor-dev libxrandr-dev libxinerama-dev libxi-dev libxxf86vm-dev`.
+
+## Contraintes non négociables
+
+- **Pas de WebView ni de navigateur embarqué.** Toute l'UI est en Fyne.
+- **Binaire autonome** : aucune DLL ni .so à installer chez l'utilisateur.
+  SQLite = `modernc.org/sqlite` (pur Go) ; **jamais** `mattn/go-sqlite3`.
+- **Dépendances** : seules `fyne.io/fyne/v2`, `modernc.org/sqlite` et `github.com/RaoH37/gosoap/v2` sont autorisées.
+  **Demander avant d'en ajouter une**, même petite, même `golang.org/x/...`.
+  Expliquer pourquoi la stdlib ne suffit pas.
+- **Synchronisation en pur SOAP + REST** : pas d'IMAP. **Pas d'appels du mode conversation**
+  (`GetConvRequest`, `ConvActionRequest`, `types=conversation`) : tout se fait par message.
+- **Aucune dépendance à une option payante de Carbonio.** En particulier, pas de `SyncRequest` :
+  elle exige l'option mobile ActiveSync. Avant d'utiliser un nouvel appel, vérifier qu'il est
+  disponible sur un compte sans option.
+- Ne pas installer de paquets système sans demander.
+- Ne pas committer ni pousser sans demande explicite.
+
+## Architecture
+
+```
+cmd/monapp/        point d'entrée : ouvre account.Service, lance l'UI
+internal/vault/    chiffrement : KDF, DEK, Seal/Open, fichiers chiffrés par blocs
+internal/store/    SQLite : app.db (comptes) et account.db (un par compte) ; seul package qui parle SQL ;
+                   stocke des octets déjà chiffrés, ne chiffre rien lui-même
+internal/carbonio/ adaptateur au-dessus de gosoap : seul package qui importe gosoap ;
+                   traduit les fautes SOAP en erreurs de l'appli (ErrBadCredentials, ErrUnreachable…)
+internal/account/  orchestration : création, déverrouillage, connexion, changement de mot de passe, suppression
+internal/sync/     moteur de synchronisation (lecture) ; chiffre les en-têtes et les .eml (codec.go),
+                   les relit pour l'UI ; package nommé "sync" : l'importer avec un alias (appsync)
+internal/ui/       Fyne uniquement ; ne fait jamais d'appel réseau ni de SQL
+```
+
+Dépendances : `ui` → `account` → `sync` → `store`, `vault`, `carbonio` (types seulement : le moteur passe par
+l'interface `sync.Remote`, implémentée par `carbonio.Mailbox`). `store` et `vault` ne dépendent de rien d'interne.
+L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
+
+### Multi-comptes et données sur disque
+
+```
+<os.UserConfigDir()>/monapp/
+  app.db                           comptes : email, URL SOAP, dossier des mails, paramètres KDF, DEK chiffrée
+  accounts/<id>/account.db         base du compte (préférences, secrets, sync_queue, sync_state…)
+  accounts/<id>/mail/              .eml chiffrés (ou <dossier choisi par l'utilisateur>/<id>)
+```
+
+- Au lancement : aucun compte → formulaire de création, sinon sélection du compte et saisie du mot de passe.
+- Création : les identifiants sont vérifiés en ligne. En cas d'échec, rien ne reste sur le disque.
+- Suppression : supprime seulement les dossiers nommés `<id>`, jamais le dossier choisi par l'utilisateur.
+
+### Chiffrement (décisions de l'utilisateur, à ne pas remettre en cause sans lui)
+
+- **Le mot de passe Carbonio est demandé à chaque lancement et n'est jamais stocké.**
+  PBKDF2-SHA256 (600 000 itérations) → KEK → déchiffre la DEK du compte. Ça permet d'ouvrir hors ligne.
+  Le mot de passe reste en mémoire dans `account.Session` pour se reconnecter.
+  Pas de trousseau système.
+- Tout ce qui est sensible est chiffré par la DEK :
+  - `.eml` : `vault.NewWriter`/`NewReader`, AES-GCM par blocs de 64 Kio, une clé HKDF par fichier ;
+  - en base : métadonnées (objet, expéditeur, extrait, noms de dossiers), tokens.
+    `vault.Seal`/`Open` avec un **aad qui identifie la valeur** (`"message:<id>:subject"`).
+- En clair seulement : ce qui sert à trier ou filtrer (dates, drapeaux, ID de dossier, tailles),
+  et dans app.db l'email et l'URL (affichés avant déverrouillage).
+- **Pas de FTS5** (il exigerait du clair). La recherche se fait en mémoire après déchiffrement.
+- Mot de passe changé sur le serveur :
+  - compte ouvert avec l'ancien → `Session.UpdatePassword(nouveau)` ;
+  - nouveau tapé au lancement → `Service.Rekey(ancien, nouveau)`.
+  La DEK est re-protégée, les données sont conservées.
+- Téléchargement : en-têtes de **tous** les mails, contenu (`.eml`) des **N derniers jours**
+  (préférence `body_days` de account.db, 30 par défaut), le reste à la demande.
+- **2FA : reportée volontairement.** La connexion actuelle ne prend que email + mot de passe + URL SOAP.
+  `carbonio.ErrNoToken` signale le cas.
+
+### Principe offline-first
+
+1. L'UI affiche les données de SQLite, jamais directement les réponses serveur.
+2. Une action utilisateur (lire, déplacer, marquer, supprimer, envoyer) :
+   - modifie immédiatement la base locale (réponse instantanée) ;
+   - ajoute une entrée dans `sync_queue` (outbox).
+3. Le moteur de sync (`internal/sync`, lancé par `Session.StartSync`, une passe toutes les 5 min,
+   1 min après une erreur, ou sur `Session.SyncNow`) :
+   - **fait (lecture)**, sans `SyncRequest` — détail en tête de `internal/sync/engine.go` :
+     - `GetFolderRequest` remplace la liste locale des dossiers (table `folders`) ;
+     - dossiers dont `i4ms` ≠ `synced_modseq` ou dont le nombre local ≠ `n` :
+       `SearchRequest` `inid:"<id>" modseq:>N` (mode MODSEQ ; parcours complet la première fois) ;
+     - **ensuite seulement** (sinon un déplacement passe pour une suppression) : si le nombre local ≠ `n`,
+       liste des ID (mode IDS) et suppression locale des absents ; s'il en manque, parcours complet ;
+     - `synced_modseq` = `i4ms` lu au début de la passe ;
+     - `.eml` des `body_days` derniers jours : REST en flux → fichier temporaire chiffré → renommage ;
+     - token refusé (`carbonio.ErrAuthExpired`) : reconnexion avec le mot de passe en mémoire, un seul nouvel essai ;
+       mot de passe refusé : plus aucune tentative avant `UpdatePassword` (ne pas bloquer le compte).
+   - **à faire** : vider `sync_queue` vers le serveur (retry, backoff ; `status` = pending / sending / error) ;
+     temps réel par session SOAP + `NoOpRequest` `wait`, la passe ci-dessus restant le rattrapage ;
+     téléchargement à la demande des contenus plus anciens ; dossiers partagés (points de montage).
+   - Ces champs et `modseq:` sont fournis par gosoap v2.4.0, vérifiés par gosoap sur Carbonio CE.
+4. Conflits : le serveur fait foi. Si une action échoue définitivement, on annule localement
+   et on prévient l'utilisateur.
+
+## Carbonio : API
+
+Carbonio expose l'**API SOAP de Zimbra** en variante JSON.
+**Tous les appels passent par la lib [gosoap](https://github.com/RaoH37/gosoap)** (`github.com/RaoH37/gosoap/v2`),
+dont l'utilisateur est l'auteur :
+- client utilisateur : `zmailbox.New(url, opts...)`, avec `.WithContext(ctx)` pour chaque appel ;
+- fautes : `zimbraConnector.FaultCode(err)` / `IsFault(err, code)`.
+
+**S'il manque une requête ou un champ dans gosoap, ne pas le contourner** (pas d'appel HTTP à la main,
+pas de fork, pas de `replace` permanent) : **le signaler à l'utilisateur** avec la requête, les champs
+et la raison. Il fait la modification dans gosoap.
+Pour tester une modification locale de gosoap : un `go.work` non versionné qui pointe vers `../gosoap`.
+
+Fourni par gosoap v2.4.0 (à la demande de rdesktop) :
+- `FolderResponse` : `Count` (`n`), `ImapModSeq` (`i4ms`, sans accès IMAP requis), `ImapUIDNext`, `ModifiedSequence`, `Revision` ;
+- `SearchRequest` : `ResultModeModseq` (remplit `MessageInfo.ModifiedSequence` et `Tags`), `ModifiedSinceQuery(n)` → `modseq:>n`, `limit` plafonné à 1000 par le serveur ;
+- REST en flux : `GetMessageContent(id)` (.eml), `GetAttachment(id, part)`, `UploadFile(name, type, r)` ;
+- session SOAP : `WithSoapSession(handler)` + `NoOpRequest` avec `Wait` (notifications created/modified/deleted) ;
+- `SaveDraftRequest` ; `RetryWaitingDuration` déprécié (aucun retry dans gosoap : à faire dans l'appli).
+
+Reste à faire dans gosoap : 2FA dans `AuthRequest` (reporté).
+
+Exemple de requête au format JSON (pour lire les traces gosoap) :
+
+```json
+{
+  "Header": { "context": { "_jsns": "urn:zimbra", "authToken": "…" } },
+  "Body":   { "SearchRequest": { "_jsns": "urn:zimbraMail", "query": "in:inbox", "types": "message" } }
+}
+```
+
+Les erreurs arrivent dans `Body.Fault` : il faut les mapper vers des erreurs Go typées
+(auth expirée, élément introuvable, quota…).
+
+Requêtes principales :
+
+| Besoin | Requête | Namespace |
+|---|---|---|
+| Connexion | `AuthRequest` → `authToken`, durée de vie | `urn:zimbraAccount` |
+| Infos du compte, identités, signatures | `GetInfoRequest` | `urn:zimbraAccount` |
+| Arborescence des dossiers | `GetFolderRequest` | `urn:zimbraMail` |
+| ~~Sync incrémentale~~ | ~~`SyncRequest`~~ **interdit** (option ActiveSync payante) | |
+| Détection des changements | `GetFolderRequest` (`n`, `i4ms`, `i4next` par dossier) | `urn:zimbraMail` |
+| Contenu d'un dossier, recherche | `SearchRequest` `types=message`, `query=inid:"<id>"`, pagination `offset`/`limit`/`more` | `urn:zimbraMail` |
+| Lecture d'un message | `GetMsgRequest` (`html=1` si besoin) | `urn:zimbraMail` |
+| Actions (lu, déplacer, flag, supprimer) | `MsgActionRequest` (jamais `ConvActionRequest`) | `urn:zimbraMail` |
+| Envoi, brouillon | `SendMsgRequest` / `SaveDraftRequest` | `urn:zimbraMail` |
+| Notifications, attente de changements | `NoOpRequest` avec `wait=1` | `urn:zimbraMail` |
+| Contacts | `GetContactsRequest`, `ContactActionRequest` | `urn:zimbraMail` |
+
+- Pièces jointes : téléchargement par `GET /service/home/~/?id=<msgId>&part=<part>` ;
+  upload par `POST /service/upload?fmt=raw`, puis référence à l'`aid` dans `SendMsgRequest`.
+- Les ID de dossiers système sont fixes : 1 racine, 2 Réception, 3 Corbeille, 4 Spam,
+  5 Envoyés, 6 Brouillons, 7 Contacts, 10 Calendrier.
+  Les ID sont des chaînes ; les ID partagés peuvent prendre la forme `zid:id`.
+
+**À vérifier sur une vraie instance avant de coder chaque fonctionnalité** (ne pas présumer) :
+- le flux d'authentification Carbonio (2FA, mots de passe d'application, SSO éventuels) ;
+- la version du serveur et les différences entre Carbonio CE et Advanced ;
+- la disponibilité, sans option payante, des appels utilisés pour la synchronisation.
+
+En cas de doute sur un champ, capturer une vraie réponse JSON, l'anonymiser
+et la placer dans `testdata/`.
+
+## Sécurité et vie privée
+
+- Le mot de passe n'est jamais stocké (voir « Chiffrement »).
+  Les tokens qu'il faut conserver vont dans la table `secrets` d'account.db, chiffrés par la DEK.
+- Ne jamais logguer : tokens, mots de passe, adresses, sujets, contenus de messages.
+- TLS vérifié par défaut. Un éventuel « accepter un certificat auto-signé » doit être explicite,
+  restreint à un serveur et mémorisé (empreinte).
+- **Affichage des mails HTML** (pas de WebView) : convertir le HTML en contenu Fyne
+  (`widget.RichText`), sans jamais exécuter de script.
+  - Les images distantes sont bloquées par défaut : elles servent au pistage.
+  - Les liens s'ouvrent dans le navigateur système (`fyne.App.OpenURL`), après affichage de l'URL réelle.
+  - Le parseur HTML (`golang.org/x/net/html`) est une nouvelle dépendance directe : demander avant.
+- Les pièces jointes ne sont jamais ouvertes automatiquement.
+- Tests et fixtures : uniquement des données fictives (`alice@example.test`), jamais de vraies adresses.
+
+## Conventions de code
+
+### Store / SQLite
+
+- Toute évolution de schéma = **nouvelle migration** ajoutée à la fin de `migrations`
+  (`internal/store/migrations.go`). Ne jamais modifier une migration existante.
+- Requêtes paramétrées uniquement (`?`), jamais de concaténation SQL.
+- Les fonctions prennent un `context.Context`.
+- Écritures multiples = une transaction.
+- FTS5 est disponible (testé) mais **non utilisé** : les métadonnées sont chiffrées.
+
+### Fyne (v2.8) : pièges déjà rencontrés
+
+- **Threading** : toute modification d'UI depuis une goroutine (sync, timers, réseau) passe par `fyne.Do(...)`.
+  Les callbacks de widgets tournent déjà sur le thread UI.
+- Pour étendre un widget, l'embarquer puis appeler `ExtendBaseWidget(self)` dans le constructeur.
+- Clic droit = `fyne.SecondaryTappable` → méthode **`TappedSecondary`**.
+- Pas de tooltip natif : utiliser `TooltipButton` (`internal/ui/tooltip.go`).
+- Pas de drag'n'drop entre widgets : utiliser `dragManager` (`internal/ui/dnd.go`), basé sur `fyne.Draggable`.
+- Ne pas utiliser `widget.PopUp` pour un élément de survol : il capte la souris.
+  Utiliser la couche `overlay` (`internal/ui/overlay.go`).
+- Les listes longues (messages) utilisent `widget.List` (virtualisé), jamais un `VBox` de milliers d'éléments.
+- Un label `TextWrapWord` dans une `VBox` ne réserve qu'une ligne et chevauche la suite :
+  utiliser des retours à la ligne explicites, ou `controller.showError` pour les messages longs.
+- Après `Show`/`Hide`/`SetText` qui change la taille d'un élément, appeler `Refresh()` sur son conteneur.
+- Opérations lentes depuis l'UI : helper `background(timeout, work, done)` (`internal/ui/app.go`).
+- Vérifier un écran sans affichage : `fyne.io/fyne/v2/test` + `Canvas().Capture()` vers un PNG.
+- Aucune opération bloquante (réseau, grosse requête SQL) sur le thread UI.
+- Police : la police système est chargée au lancement. Une police variable ne rend pas le gras (limite connue).
+
+### Réseau / sync
+
+- `net/http` de la stdlib, un seul `http.Client` partagé, avec timeouts.
+  `context` propagé pour pouvoir annuler.
+- `account` dépend d'une interface (`Authenticator`…), pas de gosoap : les tests utilisent un faux.
+  `internal/carbonio` est testé avec `httptest.Server`, qui renvoie de fausses réponses SOAP JSON.
+  **Aucun test n'appelle un vrai serveur.**
+- Gestion de l'expiration du token : sur fault d'auth, reconnexion (ou demande à l'utilisateur), puis un seul nouvel essai.
+
+## Tests
+
+- `go test ./...` doit passer sans réseau ni affichage.
+- Vault et account : `KDFIterations` (ou l'argument `iterations`) réduit à 1000 dans les tests.
+- Store : base temporaire (`t.TempDir()`).
+- `carbonio` : fausses réponses SOAP JSON (`internal/carbonio/testdata/`, fictives), servies par `httptest`.
+- Moteur de sync : faux serveur en mémoire (`internal/sync/engine_test.go`) qui tient `i4ms`/`modseq` à jour
+  comme Carbonio ; ajouter un scénario par cas de synchro (déplacement, suppression, pagination…).
+- UI : logique extraite et testée hors Fyne quand c'est possible
+  (`fyne.io/fyne/v2/test` est disponible si nécessaire).
+
+## Questions ouvertes (à trancher avec l'utilisateur)
+
+- **2FA** : mécanisme Carbonio de son instance, puis ajout dans gosoap (reporté par l'utilisateur).
+- Version et édition de Carbonio ciblées ; URL d'une instance de test.
+- Périmètre v1 : mail seul, ou aussi contacts et calendrier ?
+- Renommer `cmd/monapp`, l'ID d'app `com.example.monapp` et le dossier de config en `rdesktop`
+  (fait perdre les comptes locaux existants).

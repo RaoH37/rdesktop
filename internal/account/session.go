@@ -1,0 +1,125 @@
+package account
+
+import (
+	"context"
+	"errors"
+	"sync"
+
+	"github.com/RaoH37/rdesktop/internal/carbonio"
+	"github.com/RaoH37/rdesktop/internal/store"
+	"github.com/RaoH37/rdesktop/internal/vault"
+)
+
+// Session est un compte déverrouillé. Le mot de passe reste en mémoire le
+// temps de la session pour se reconnecter quand le token expire ; il n'est
+// jamais écrit sur le disque.
+type Session struct {
+	Account store.Account
+	Vault   *vault.Vault
+	Mailbox *store.Mailbox
+
+	svc      *Service
+	mu       sync.Mutex
+	password string
+	token    carbonio.Token
+	online   bool
+	// passwordRejected : le serveur a refusé le mot de passe ; on ne le
+	// réessaie plus avant UpdatePassword.
+	passwordRejected bool
+
+	syncCancel context.CancelFunc
+	syncDone   chan struct{}
+	syncWake   chan struct{}
+}
+
+// Online indique si la dernière connexion au serveur a réussi.
+func (s *Session) Online() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.online
+}
+
+// Token renvoie le token courant (vide si hors ligne).
+func (s *Session) Token() carbonio.Token {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.token
+}
+
+// Connect s'authentifie auprès du serveur avec le mot de passe de la session.
+// Erreurs :
+//   - carbonio.ErrUnreachable : hors ligne, la session reste utilisable ;
+//   - ErrPasswordChanged : le serveur refuse le mot de passe qui a pourtant
+//     ouvert le compte local, voir UpdatePassword.
+func (s *Session) Connect(ctx context.Context) error {
+	s.mu.Lock()
+	pw := s.password
+	s.mu.Unlock()
+
+	token, err := s.svc.auth.Login(ctx, s.Account.SOAPURL, s.Account.Email, pw)
+	if err != nil {
+		s.setOffline()
+		if errors.Is(err, carbonio.ErrBadCredentials) {
+			s.mu.Lock()
+			s.passwordRejected = true
+			s.mu.Unlock()
+			return ErrPasswordChanged
+		}
+		return err
+	}
+	s.setOnline(token)
+	return nil
+}
+
+// UpdatePassword : le mot de passe a changé sur le serveur pendant que le
+// compte est ouvert. Le nouveau est vérifié en ligne, puis protège le compte local.
+func (s *Session) UpdatePassword(ctx context.Context, newPassword string) error {
+	token, err := s.svc.auth.Login(ctx, s.Account.SOAPURL, s.Account.Email, newPassword)
+	if err != nil {
+		return err
+	}
+	if err := s.rewrap(ctx, newPassword); err != nil {
+		return err
+	}
+	s.setOnline(token)
+	return nil
+}
+
+// Close arrête la synchronisation, ferme la base du compte et oublie les
+// secrets en mémoire.
+func (s *Session) Close() error {
+	s.stopSync()
+	s.mu.Lock()
+	s.password, s.token, s.online = "", carbonio.Token{}, false
+	s.mu.Unlock()
+	return s.Mailbox.Close()
+}
+
+func (s *Session) rewrap(ctx context.Context, newPassword string) error {
+	env, err := s.Vault.Wrap(newPassword, s.svc.KDFIterations)
+	if err != nil {
+		return err
+	}
+	if err := s.svc.app.UpdateAccountKey(ctx, s.Account.ID,
+		env.KDF.Algo, env.KDF.Iterations, env.KDF.Salt, env.WrappedKey); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.password = newPassword
+	s.Account.KDFAlgo, s.Account.KDFIter, s.Account.KDFSalt, s.Account.WrappedKey =
+		env.KDF.Algo, env.KDF.Iterations, env.KDF.Salt, env.WrappedKey
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Session) setOnline(t carbonio.Token) {
+	s.mu.Lock()
+	s.token, s.online, s.passwordRejected = t, true, false
+	s.mu.Unlock()
+}
+
+func (s *Session) setOffline() {
+	s.mu.Lock()
+	s.token, s.online = carbonio.Token{}, false
+	s.mu.Unlock()
+}

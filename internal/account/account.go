@@ -1,0 +1,291 @@
+// Package account orchestre les comptes : création, déverrouillage hors
+// ligne, connexion au serveur, changement de mot de passe, suppression.
+//
+// Il assemble store (bases), vault (chiffrement) et carbonio (serveur).
+//
+// Disposition sur disque :
+//
+//	<root>/app.db                      liste des comptes
+//	<root>/accounts/<id>/account.db    base du compte
+//	<mail_dir>                         .eml chiffrés ; par défaut
+//	                                   <root>/accounts/<id>/mail, sinon
+//	                                   <dossier choisi>/<id>
+package account
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/mail"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/RaoH37/rdesktop/internal/carbonio"
+	"github.com/RaoH37/rdesktop/internal/store"
+	"github.com/RaoH37/rdesktop/internal/vault"
+)
+
+// DefaultBodyDays : nombre de jours dont on télécharge le contenu des mails.
+const DefaultBodyDays = 30
+
+// PrefBodyDays : clé de préférence (account.db) du nombre de jours.
+const PrefBodyDays = "body_days"
+
+var (
+	// ErrWrongPassword : le mot de passe ne déverrouille pas le compte local.
+	ErrWrongPassword = vault.ErrWrongPassword
+	// ErrPasswordChanged : le compte local s'ouvre, mais le serveur refuse ce
+	// mot de passe. Il a probablement été changé côté serveur.
+	ErrPasswordChanged = errors.New("le mot de passe a été changé sur le serveur")
+	// ErrAlreadyExists : un compte avec cet email existe déjà.
+	ErrAlreadyExists = errors.New("ce compte existe déjà")
+	// ErrInvalidInput : champ invalide (le message précise lequel).
+	ErrInvalidInput = errors.New("saisie invalide")
+)
+
+// Authenticator est la partie du client Carbonio utilisée ici
+// (implémentée par *carbonio.Client, remplacée par un faux dans les tests).
+type Authenticator interface {
+	Login(ctx context.Context, soapURL, email, password string) (carbonio.Token, error)
+}
+
+// Service gère les comptes enregistrés dans un dossier racine.
+type Service struct {
+	root string
+	app  *store.App
+	auth Authenticator
+
+	// KDFIterations : 0 = vault.DefaultIterations. Les tests le réduisent.
+	KDFIterations int
+	// Remote : accès à la boîte du serveur pour la synchronisation ;
+	// nil = pas de synchronisation.
+	Remote RemoteFactory
+}
+
+// Open ouvre (ou crée) app.db dans root.
+func Open(root string, auth Authenticator) (*Service, error) {
+	app, err := store.OpenApp(filepath.Join(root, "app.db"))
+	if err != nil {
+		return nil, err
+	}
+	return &Service{root: root, app: app, auth: auth}, nil
+}
+
+// Close ferme app.db.
+func (s *Service) Close() error { return s.app.Close() }
+
+// Root renvoie le dossier racine des données.
+func (s *Service) Root() string { return s.root }
+
+// List renvoie les comptes, le plus récemment utilisé en premier.
+func (s *Service) List(ctx context.Context) ([]store.Account, error) {
+	return s.app.ListAccounts(ctx)
+}
+
+// DefaultSOAPURL propose une URL SOAP à partir du domaine de l'email.
+func DefaultSOAPURL(email string) string {
+	_, domain, ok := strings.Cut(strings.TrimSpace(email), "@")
+	if !ok || domain == "" {
+		return ""
+	}
+	return "https://" + domain + "/service/soap"
+}
+
+// NewAccount regroupe la saisie du formulaire de création.
+type NewAccount struct {
+	Email    string
+	Password string
+	SOAPURL  string
+	MailRoot string // "" = dossier par défaut
+	BodyDays int    // 0 = DefaultBodyDays
+}
+
+func (n *NewAccount) validate() error {
+	n.Email = strings.TrimSpace(n.Email)
+	addr, err := mail.ParseAddress(n.Email)
+	if err != nil || addr.Address != n.Email {
+		return fmt.Errorf("%w : adresse email incorrecte", ErrInvalidInput)
+	}
+	if n.Password == "" {
+		return fmt.Errorf("%w : mot de passe vide", ErrInvalidInput)
+	}
+	n.SOAPURL = strings.TrimSpace(n.SOAPURL)
+	u, err := url.Parse(n.SOAPURL)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return fmt.Errorf("%w : URL SOAP incorrecte (https://serveur/service/soap)", ErrInvalidInput)
+	}
+	if n.BodyDays < 0 {
+		return fmt.Errorf("%w : nombre de jours négatif", ErrInvalidInput)
+	}
+	if n.BodyDays == 0 {
+		n.BodyDays = DefaultBodyDays
+	}
+	return nil
+}
+
+// Create vérifie les identifiants auprès du serveur (en ligne obligatoire),
+// puis crée le compte local. En cas d'échec, rien n'est laissé sur le disque.
+func (s *Service) Create(ctx context.Context, in NewAccount) (_ *Session, err error) {
+	if err := in.validate(); err != nil {
+		return nil, err
+	}
+	existing, err := s.app.ListAccounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range existing {
+		if strings.EqualFold(a.Email, in.Email) {
+			return nil, ErrAlreadyExists
+		}
+	}
+
+	token, err := s.auth.Login(ctx, in.SOAPURL, in.Email, in.Password)
+	if err != nil {
+		return nil, err
+	}
+
+	v, env, err := vault.Create(in.Password, s.KDFIterations)
+	if err != nil {
+		return nil, err
+	}
+
+	id := newID()
+	accDir := s.accountDir(id)
+	mailDir := filepath.Join(accDir, "mail")
+	if in.MailRoot != "" {
+		mailDir = filepath.Join(in.MailRoot, id)
+	}
+	defer func() {
+		if err != nil { // nettoyage en cas d'échec
+			os.RemoveAll(accDir)
+			os.RemoveAll(mailDir)
+		}
+	}()
+	if err := os.MkdirAll(mailDir, 0o700); err != nil {
+		return nil, fmt.Errorf("création du dossier des mails: %w", err)
+	}
+
+	mb, err := store.OpenMailbox(filepath.Join(accDir, "account.db"))
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			mb.Close()
+		}
+	}()
+	if err := mb.SetPref(ctx, PrefBodyDays, strconv.Itoa(in.BodyDays)); err != nil {
+		return nil, err
+	}
+
+	now := time.Now()
+	acc := store.Account{
+		ID: id, Email: in.Email, SOAPURL: in.SOAPURL, MailDir: mailDir,
+		KDFAlgo: env.KDF.Algo, KDFIter: env.KDF.Iterations, KDFSalt: env.KDF.Salt,
+		WrappedKey: env.WrappedKey, CreatedAt: now, LastUsedAt: now,
+	}
+	if err := s.app.InsertAccount(ctx, acc); err != nil {
+		if errors.Is(err, store.ErrDuplicate) {
+			return nil, ErrAlreadyExists
+		}
+		return nil, err
+	}
+
+	sess := &Session{Account: acc, Vault: v, Mailbox: mb, svc: s, password: in.Password}
+	sess.setOnline(token)
+	return sess, nil
+}
+
+// Unlock ouvre un compte localement, sans réseau. ErrWrongPassword si le mot
+// de passe ne correspond pas. La session est hors ligne : appeler Connect.
+func (s *Service) Unlock(ctx context.Context, id, password string) (*Session, error) {
+	acc, err := s.app.GetAccount(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	v, err := vault.Unlock(password, envelopeOf(acc))
+	if err != nil {
+		return nil, err
+	}
+	mb, err := store.OpenMailbox(filepath.Join(s.accountDir(id), "account.db"))
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	if err := s.app.TouchAccount(ctx, id, now); err != nil {
+		mb.Close()
+		return nil, err
+	}
+	acc.LastUsedAt = now
+	return &Session{Account: acc, Vault: v, Mailbox: mb, svc: s, password: password}, nil
+}
+
+// Rekey sert quand le mot de passe a été changé sur le serveur et que
+// l'utilisateur a saisi le nouveau au lancement (le déverrouillage local a
+// donc échoué). newPassword est d'abord vérifié en ligne, puis l'ancien
+// déverrouille le compte, qui est re-protégé par le nouveau. Les données
+// locales sont conservées.
+func (s *Service) Rekey(ctx context.Context, id, oldPassword, newPassword string) (*Session, error) {
+	acc, err := s.app.GetAccount(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	token, err := s.auth.Login(ctx, acc.SOAPURL, acc.Email, newPassword)
+	if err != nil {
+		return nil, err
+	}
+	sess, err := s.Unlock(ctx, id, oldPassword)
+	if err != nil {
+		return nil, err
+	}
+	if err := sess.rewrap(ctx, newPassword); err != nil {
+		sess.Close()
+		return nil, err
+	}
+	sess.setOnline(token)
+	return sess, nil
+}
+
+// Delete supprime un compte : enregistrement, base et mails locaux.
+// Le compte sur le serveur n'est pas touché.
+func (s *Service) Delete(ctx context.Context, id string) error {
+	acc, err := s.app.GetAccount(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := s.app.DeleteAccount(ctx, id); err != nil {
+		return err
+	}
+	// Garde-fou : on ne supprime que des dossiers créés par l'appli,
+	// dont le nom est l'ID du compte.
+	var errs []error
+	for _, dir := range []string{acc.MailDir, s.accountDir(id)} {
+		if filepath.Base(dir) == id || filepath.Base(filepath.Dir(dir)) == id {
+			errs = append(errs, os.RemoveAll(dir))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (s *Service) accountDir(id string) string {
+	return filepath.Join(s.root, "accounts", id)
+}
+
+func envelopeOf(a store.Account) vault.Envelope {
+	return vault.Envelope{
+		KDF:        vault.KDFParams{Algo: a.KDFAlgo, Iterations: a.KDFIter, Salt: a.KDFSalt},
+		WrappedKey: a.WrappedKey,
+	}
+}
+
+func newID() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}

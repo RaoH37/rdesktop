@@ -1,0 +1,129 @@
+package store
+
+import (
+	"context"
+	"path/filepath"
+	"slices"
+	"testing"
+)
+
+func openTestMailbox(t *testing.T) *Mailbox {
+	t.Helper()
+	m, err := OpenMailbox(filepath.Join(t.TempDir(), "account.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.Close() })
+	return m
+}
+
+func TestReplaceFolders(t *testing.T) {
+	ctx := context.Background()
+	m := openTestMailbox(t)
+
+	if _, err := m.ReplaceFolders(ctx, []Folder{
+		{ID: "2", ParentID: "1", Name: []byte("n2"), ServerModSeq: 10},
+		{ID: "257", ParentID: "1", Name: []byte("n257"), ServerModSeq: 20},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SetFolderSynced(ctx, "2", 10); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.UpsertMessages(ctx, []Message{
+		{ID: "100", FolderID: "2", Date: 1},
+		{ID: "101", FolderID: "257", Date: 2},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 257 disparaît ; 2 change, sans perdre synced_modseq.
+	removed, err := m.ReplaceFolders(ctx, []Folder{
+		{ID: "2", ParentID: "1", Name: []byte("n2bis"), ServerModSeq: 11, Count: 1},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(removed, []string{"101"}) {
+		t.Fatalf("supprimés = %v", removed)
+	}
+	fs, err := m.ListFolders(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fs) != 1 || string(fs[0].Name) != "n2bis" || fs[0].ServerModSeq != 11 || fs[0].SyncedModSeq != 10 || fs[0].Count != 1 {
+		t.Fatalf("dossiers = %+v", fs)
+	}
+	if _, err := m.GetMessage(ctx, "101"); err != ErrNotFound {
+		t.Fatalf("message 101 : %v", err)
+	}
+}
+
+func TestMessages(t *testing.T) {
+	ctx := context.Background()
+	m := openTestMailbox(t)
+
+	msgs := []Message{
+		{ID: "1", FolderID: "2", Date: 100, Rev: 1, Subject: []byte("a")},
+		{ID: "2", FolderID: "2", Date: 300, Rev: 1},
+		{ID: "3", FolderID: "2", Date: 200, Rev: 1},
+		{ID: "4", FolderID: "5", Date: 400, Rev: 1},
+	}
+	if err := m.UpsertMessages(ctx, msgs); err != nil {
+		t.Fatal(err)
+	}
+	list, err := m.ListMessages(ctx, "2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, x := range list {
+		ids = append(ids, x.ID)
+	}
+	if !slices.Equal(ids, []string{"2", "3", "1"}) {
+		t.Fatalf("ordre = %v", ids)
+	}
+
+	// Contenu manquant depuis la date 200 : 4, 2, 3.
+	refs, err := m.MessagesWithoutBody(ctx, 200, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) != 3 || refs[0].ID != "4" {
+		t.Fatalf("sans contenu = %v", refs)
+	}
+	if err := m.SetBodyRev(ctx, "4", 1); err != nil {
+		t.Fatal(err)
+	}
+	// Un déplacement (mise à jour) garde le contenu.
+	msgs[3].FolderID = "2"
+	if err := m.UpsertMessages(ctx, msgs[3:]); err != nil {
+		t.Fatal(err)
+	}
+	x, err := m.GetMessage(ctx, "4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !x.HasBody() || x.FolderID != "2" {
+		t.Fatalf("message 4 = %+v", x)
+	}
+	// Une nouvelle révision invalide le contenu.
+	msgs[3].Rev = 2
+	if err := m.UpsertMessages(ctx, msgs[3:]); err != nil {
+		t.Fatal(err)
+	}
+	if x, _ := m.GetMessage(ctx, "4"); x.HasBody() {
+		t.Fatal("le contenu d'une ancienne révision compte encore")
+	}
+	if n, _ := m.CountMessages(ctx, "2"); n != 4 {
+		t.Fatalf("nombre = %d", n)
+	}
+	if err := m.DeleteMessages(ctx, []string{"1", "4"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := m.FolderMessageIDs(ctx, "2")
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"2", "3"}) {
+		t.Fatalf("restants = %v", got)
+	}
+}

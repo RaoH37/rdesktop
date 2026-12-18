@@ -1,129 +1,168 @@
 package store
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 )
-
-func openTemp(t *testing.T) (*Store, string) {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "test.db")
-	s, err := Open(path)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	t.Cleanup(func() { s.Close() })
-	return s, path
-}
 
 func TestMigrationsAreIdempotent(t *testing.T) {
 	ctx := context.Background()
-	s, path := openTemp(t)
-	s.Close()
+	for name, tc := range map[string]struct {
+		open   func(string) (interface{ Close() error }, error)
+		list   []migration
+		tables []string
+	}{
+		"app": {
+			open:   func(p string) (interface{ Close() error }, error) { return OpenApp(p) },
+			list:   appMigrations,
+			tables: []string{"preferences", "accounts"},
+		},
+		"mailbox": {
+			open:   func(p string) (interface{ Close() error }, error) { return OpenMailbox(p) },
+			list:   accountMigrations,
+			tables: []string{"preferences", "secrets", "sync_queue", "sync_state"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "test.db")
+			first, err := tc.open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			first.Close()
 
-	// Une seconde ouverture ne doit rien réappliquer.
-	s2, err := Open(path)
-	if err != nil {
-		t.Fatalf("réouverture: %v", err)
+			d, err := openDB(path, tc.list) // seconde ouverture : rien à réappliquer
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+
+			var count int
+			d.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&count)
+			if count != len(tc.list) {
+				t.Fatalf("schema_migrations: %d lignes, attendu %d", count, len(tc.list))
+			}
+			for _, table := range tc.tables {
+				var n string
+				if err := d.sql.QueryRowContext(ctx,
+					`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&n); err != nil {
+					t.Errorf("table %s absente", table)
+				}
+			}
+		})
 	}
-	defer s2.Close()
+}
 
-	var count int
-	if err := s2.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil {
+func openTestApp(t *testing.T) *App {
+	t.Helper()
+	a, err := OpenApp(filepath.Join(t.TempDir(), "app.db"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if count != len(migrations) {
-		t.Fatalf("schema_migrations: %d lignes, attendu %d", count, len(migrations))
-	}
-	v, err := s2.SchemaVersion(ctx)
-	if err != nil || v != migrations[len(migrations)-1].version {
-		t.Fatalf("SchemaVersion = %d, %v", v, err)
-	}
-
-	for _, table := range []string{"preferences", "sync_queue", "sync_state"} {
-		var name string
-		err := s2.DB().QueryRowContext(ctx,
-			`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&name)
-		if err != nil {
-			t.Errorf("table %s absente: %v", table, err)
-		}
-	}
+	t.Cleanup(func() { a.Close() })
+	return a
 }
 
 func TestPreferences(t *testing.T) {
 	ctx := context.Background()
-	s, _ := openTemp(t)
+	a := openTestApp(t)
 
-	if _, ok, err := s.GetPref(ctx, "absent"); err != nil || ok {
+	if _, ok, err := a.GetPref(ctx, "absent"); err != nil || ok {
 		t.Fatalf("GetPref(absent) = ok:%v err:%v", ok, err)
 	}
-	if err := s.SetPref(ctx, "k", "v1"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetPref(ctx, "k", "v2"); err != nil {
-		t.Fatal(err)
-	}
-	if v, ok, err := s.GetPref(ctx, "k"); err != nil || !ok || v != "v2" {
+	a.SetPref(ctx, "k", "v1")
+	a.SetPref(ctx, "k", "v2")
+	if v, ok, err := a.GetPref(ctx, "k"); err != nil || !ok || v != "v2" {
 		t.Fatalf("GetPref(k) = %q ok:%v err:%v", v, ok, err)
 	}
 }
 
-func TestIncrementLaunchCount(t *testing.T) {
+func TestAccounts(t *testing.T) {
 	ctx := context.Background()
-	s, _ := openTemp(t)
+	a := openTestApp(t)
 
-	for want := int64(1); want <= 3; want++ {
-		got, err := s.IncrementLaunchCount(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got != want {
-			t.Fatalf("IncrementLaunchCount = %d, attendu %d", got, want)
-		}
+	acc := Account{
+		ID: "id1", Email: "alice@example.test", SOAPURL: "https://mail.example.test/service/soap",
+		MailDir: "/tmp/mail", KDFAlgo: "pbkdf2-sha256", KDFIter: 1000,
+		KDFSalt: []byte{1, 2}, WrappedKey: []byte{3, 4}, CreatedAt: time.Unix(100, 0),
 	}
-	if v, _, _ := s.GetPref(ctx, LaunchCountKey); v != "3" {
-		t.Fatalf("valeur stockée = %q, attendu \"3\"", v)
+	if err := a.InsertAccount(ctx, acc); err != nil {
+		t.Fatal(err)
+	}
+	dup := acc
+	dup.ID, dup.Email = "id2", "ALICE@example.test" // email insensible à la casse
+	if err := a.InsertAccount(ctx, dup); !errors.Is(err, ErrDuplicate) {
+		t.Fatalf("doublon : err = %v", err)
+	}
+
+	bob := acc
+	bob.ID, bob.Email = "id3", "bob@example.test"
+	a.InsertAccount(ctx, bob)
+	if err := a.TouchAccount(ctx, "id3", time.Unix(200, 0)); err != nil {
+		t.Fatal(err)
+	}
+
+	list, err := a.ListAccounts(ctx)
+	if err != nil || len(list) != 2 || list[0].ID != "id3" {
+		t.Fatalf("ListAccounts = %+v, %v (bob, utilisé récemment, doit être premier)", list, err)
+	}
+
+	if err := a.UpdateAccountKey(ctx, "id1", "pbkdf2-sha256", 2000, []byte{9}, []byte{8}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := a.GetAccount(ctx, "id1")
+	if err != nil || got.KDFIter != 2000 || !bytes.Equal(got.WrappedKey, []byte{8}) || !got.LastUsedAt.IsZero() {
+		t.Fatalf("GetAccount = %+v, %v", got, err)
+	}
+
+	if err := a.DeleteAccount(ctx, "id1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.GetAccount(ctx, "id1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("après suppression : err = %v", err)
 	}
 }
 
-// TestFTS5Available vérifie que le build de SQLite embarqué par modernc
-// inclut FTS5 (recherche plein texte). Pas encore utilisé par l'appli.
+func TestSecrets(t *testing.T) {
+	ctx := context.Background()
+	m, err := OpenMailbox(filepath.Join(t.TempDir(), "account.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+
+	if _, ok, _ := m.GetSecret(ctx, "token"); ok {
+		t.Fatal("secret inattendu")
+	}
+	m.SetSecret(ctx, "token", []byte{1})
+	m.SetSecret(ctx, "token", []byte{2})
+	if v, ok, err := m.GetSecret(ctx, "token"); err != nil || !ok || !bytes.Equal(v, []byte{2}) {
+		t.Fatalf("GetSecret = %v ok:%v err:%v", v, ok, err)
+	}
+	m.DeleteSecret(ctx, "token")
+	if _, ok, _ := m.GetSecret(ctx, "token"); ok {
+		t.Fatal("secret non supprimé")
+	}
+}
+
+// TestFTS5Available : FTS5 est présent dans le SQLite de modernc. L'appli ne
+// l'utilise pas (métadonnées chiffrées), mais le test documente la capacité.
 func TestFTS5Available(t *testing.T) {
 	ctx := context.Background()
-	s, _ := openTemp(t)
-	db := s.DB()
+	db := openTestApp(t).SQL()
 
-	if _, err := db.ExecContext(ctx,
-		`CREATE VIRTUAL TABLE docs USING fts5(title, body)`); err != nil {
+	if _, err := db.ExecContext(ctx, `CREATE VIRTUAL TABLE docs USING fts5(title, body)`); err != nil {
 		t.Fatalf("FTS5 indisponible: %v", err)
 	}
-	if _, err := db.ExecContext(ctx, `
-INSERT INTO docs(title, body) VALUES
-	('Go',     'Un langage compilé avec un excellent outillage'),
-	('SQLite', 'Une base embarquée, ici avec la recherche plein texte')`); err != nil {
-		t.Fatal(err)
-	}
+	db.ExecContext(ctx, `INSERT INTO docs(title, body) VALUES
+		('Go', 'Un langage compilé'), ('SQLite', 'Une base avec recherche plein texte')`)
 
-	rows, err := db.QueryContext(ctx,
-		`SELECT title FROM docs WHERE docs MATCH ? ORDER BY rank`, "recherche")
-	if err != nil {
-		t.Fatalf("requête MATCH: %v", err)
-	}
-	defer rows.Close()
-
-	var titles []string
-	for rows.Next() {
-		var title string
-		if err := rows.Scan(&title); err != nil {
-			t.Fatal(err)
-		}
-		titles = append(titles, title)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	if len(titles) != 1 || titles[0] != "SQLite" {
-		t.Fatalf("MATCH 'recherche' = %v, attendu [SQLite]", titles)
+	var title string
+	if err := db.QueryRowContext(ctx, `SELECT title FROM docs WHERE docs MATCH ?`, "recherche").Scan(&title); err != nil || title != "SQLite" {
+		t.Fatalf("MATCH = %q, %v", title, err)
 	}
 }
