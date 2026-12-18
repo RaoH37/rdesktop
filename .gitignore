@@ -1,0 +1,19 @@
+# Binaires
+/monapp
+/monapp.exe
+/bin/
+/dist/
+fyne-cross/
+
+# Bases locales éventuelles (la vraie base vit dans le dossier de config utilisateur)
+*.db
+*.db-wal
+*.db-shm
+
+# Go / éditeurs
+*.test
+*.out
+coverage.*
+.idea/
+.vscode/
+.DS_Store
