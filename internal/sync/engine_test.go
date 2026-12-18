@@ -449,3 +449,36 @@ func TestLoopReportsStatus(t *testing.T) {
 	cancel()
 	<-done
 }
+
+func TestFetchBodyOnDemand(t *testing.T) {
+	f := newFixture(t)
+	old := f.srv.add("2", 90*24*time.Hour, "ancien")
+	f.run(t)
+	ctx := context.Background()
+	if _, err := OpenBody(f.engine.Vault, f.engine.MailDir, old); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("contenu ancien présent : %v", err)
+	}
+	if err := f.engine.FetchBody(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	r, err := OpenBody(f.engine.Vault, f.engine.MailDir, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(r)
+	r.Close()
+	if !strings.Contains(string(b), "corps "+old) {
+		t.Fatalf("contenu = %q", b)
+	}
+	if m, _ := f.engine.Mailbox.GetMessage(ctx, old); !m.HasBody() {
+		t.Fatal("contenu non enregistré en base")
+	}
+
+	f.srv.remove(old)
+	other := f.srv.add("2", 100*24*time.Hour, "x")
+	f.run(t)
+	f.srv.remove(other) // supprimé sur le serveur, pas encore localement
+	if err := f.engine.FetchBody(ctx, other); !errors.Is(err, carbonio.ErrNotFound) {
+		t.Fatalf("message supprimé : %v", err)
+	}
+}

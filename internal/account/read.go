@@ -1,0 +1,85 @@
+package account
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/RaoH37/rdesktop/internal/carbonio"
+	"github.com/RaoH37/rdesktop/internal/message"
+	appsync "github.com/RaoH37/rdesktop/internal/sync"
+)
+
+// ErrBodyUnavailable : le contenu n'est pas stocké localement et le serveur
+// est injoignable.
+var ErrBodyUnavailable = errors.New("contenu non disponible hors ligne")
+
+// OpenMessage lit et analyse le .eml d'un message : depuis le disque s'il y
+// est, sinon téléchargé à la demande (puis conservé, chiffré).
+func (s *Session) OpenMessage(ctx context.Context, id string) (*message.Message, error) {
+	body, err := s.openBody(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+	r := &errReader{r: body}
+	msg, err := message.Parse(r)
+	if r.err != nil {
+		// Fichier altéré ou illisible : l'analyse MIME tolère les fins
+		// abruptes, il ne faut pas afficher un contenu partiel sans le dire.
+		return nil, fmt.Errorf("lecture du contenu: %w", r.err)
+	}
+	return msg, err
+}
+
+// SaveAttachment écrit dans w le contenu décodé de la partie part
+// (message.Attachment.Part) du message id.
+func (s *Session) SaveAttachment(ctx context.Context, id, part string, w io.Writer) error {
+	body, err := s.openBody(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer body.Close()
+	r := &errReader{r: body}
+	err = message.ExtractPart(r, part, w)
+	if r.err != nil {
+		return fmt.Errorf("lecture du contenu: %w", r.err)
+	}
+	return err
+}
+
+func (s *Session) openBody(ctx context.Context, id string) (io.ReadCloser, error) {
+	body, err := appsync.OpenBody(s.Vault, s.Account.MailDir, id)
+	if !errors.Is(err, os.ErrNotExist) {
+		return body, err
+	}
+	s.mu.Lock()
+	engine := s.engine
+	s.mu.Unlock()
+	if engine == nil {
+		return nil, ErrBodyUnavailable
+	}
+	if err := engine.FetchBody(ctx, id); err != nil {
+		if errors.Is(err, carbonio.ErrUnreachable) {
+			return nil, fmt.Errorf("%w: %w", ErrBodyUnavailable, err)
+		}
+		return nil, err
+	}
+	return appsync.OpenBody(s.Vault, s.Account.MailDir, id)
+}
+
+// errReader retient la première erreur de lecture autre que io.EOF.
+type errReader struct {
+	r   io.Reader
+	err error
+}
+
+func (e *errReader) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if err != nil && err != io.EOF && e.err == nil {
+		e.err = err
+	}
+	return n, err
+}

@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -37,8 +40,17 @@ func (f fakeRemote) SearchIDs(context.Context, string, int, int) ([]string, bool
 	return []string{"100"}, false, nil
 }
 
-func (f fakeRemote) Content(context.Context, string) (io.ReadCloser, error) {
-	return nil, carbonio.ErrNotFound
+const testEML = "Subject: Bonjour\r\nFrom: bob@example.test\r\n" +
+	"Content-Type: multipart/mixed; boundary=B\r\n\r\n" +
+	"--B\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nSalut Alice\r\n" +
+	"--B\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=notes.txt\r\n\r\nnotes\r\n" +
+	"--B--\r\n"
+
+func (f fakeRemote) Content(_ context.Context, id string) (io.ReadCloser, error) {
+	if id != "100" {
+		return nil, carbonio.ErrNotFound
+	}
+	return io.NopCloser(strings.NewReader(testEML)), nil
 }
 
 // waitStatus attend la fin d'une passe.
@@ -118,5 +130,44 @@ func TestSessionSync(t *testing.T) {
 	sess.SyncNow()
 	if st := waitStatus(t, statuses); st.Err != nil {
 		t.Fatal(st.Err)
+	}
+}
+
+func TestOpenMessage(t *testing.T) {
+	s, _ := newService(t)
+	var gen atomic.Int32
+	s.Remote = func(string, carbonio.Token) appsync.Remote { return fakeRemote{server: &gen} }
+	sess := create(t, s, alice)
+	ctx := context.Background()
+
+	// Pas encore synchronisé ni de moteur : indisponible.
+	if _, err := sess.OpenMessage(ctx, "100"); !errors.Is(err, ErrBodyUnavailable) {
+		t.Fatalf("err = %v", err)
+	}
+
+	statuses := make(chan appsync.Status, 10)
+	sess.StartSync(func(st appsync.Status) { statuses <- st }, nil)
+	if st := waitStatus(t, statuses); st.Err != nil || st.Result.Bodies != 1 {
+		t.Fatalf("état = %+v", st)
+	}
+	msg, err := sess.OpenMessage(ctx, "100")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Subject != "Bonjour" || msg.Text != "Salut Alice" || len(msg.Attachments) != 1 {
+		t.Fatalf("message = %+v", msg)
+	}
+	var buf strings.Builder
+	if err := sess.SaveAttachment(ctx, "100", msg.Attachments[0].Part, &buf); err != nil || buf.String() != "notes" {
+		t.Fatalf("pièce jointe = %q, %v", buf.String(), err)
+	}
+
+	// Fichier altéré : erreur, pas de contenu partiel.
+	path := filepath.Join(sess.Account.MailDir, "100.eml")
+	raw, _ := os.ReadFile(path)
+	raw[len(raw)-5] ^= 1
+	os.WriteFile(path, raw, 0o600)
+	if _, err := sess.OpenMessage(ctx, "100"); err == nil {
+		t.Fatal("contenu altéré accepté")
 	}
 }

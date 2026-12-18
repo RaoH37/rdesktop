@@ -41,10 +41,11 @@ func (s *Session) StartSync(onStatus func(appsync.Status), onChange func()) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	s.syncCancel, s.syncDone, s.syncWake = cancel, done, make(chan struct{}, 1)
+	wake := make(chan struct{}, 1)
+	s.syncCancel, s.syncDone, s.syncWake, s.engine = cancel, done, wake, engine
 	go func() {
 		defer close(done)
-		engine.Loop(ctx, SyncInterval, s.syncWake, onStatus)
+		engine.Loop(ctx, SyncInterval, wake, onStatus)
 	}()
 }
 
@@ -66,7 +67,7 @@ func (s *Session) SyncNow() {
 func (s *Session) stopSync() {
 	s.mu.Lock()
 	cancel, done := s.syncCancel, s.syncDone
-	s.syncCancel, s.syncDone, s.syncWake = nil, nil, nil
+	s.syncCancel, s.syncDone, s.syncWake, s.engine = nil, nil, nil, nil
 	s.mu.Unlock()
 	if cancel != nil {
 		cancel()

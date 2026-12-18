@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/RaoH37/rdesktop/internal/message"
 	appsync "github.com/RaoH37/rdesktop/internal/sync"
 )
 
@@ -167,4 +168,45 @@ func syncStatusText(st appsync.Status, errText string) string {
 		}
 		return s
 	}
+}
+
+// readerNotice : avertissements sur l'affichage d'un message, "" s'il n'y en a pas.
+func readerNotice(m *message.Message) string {
+	var parts []string
+	if m.FromHTML {
+		parts = append(parts, "Message HTML affiché en texte simple (images et mise en forme non chargées)")
+	}
+	if m.Truncated {
+		parts = append(parts, "message trop long, seul le début est affiché")
+	}
+	if m.Unsupported {
+		parts = append(parts, "jeu de caractères non géré, certains caractères peuvent être mal affichés")
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return capitalize(strings.Join(parts, " ; ")) + "."
+}
+
+// humanSize : taille lisible, en unités françaises.
+func humanSize(n int64) string {
+	switch {
+	case n < 1000:
+		return fmt.Sprintf("%d o", n)
+	case n < 1000*1000:
+		return fmt.Sprintf("%d Ko", (n+500)/1000)
+	case n < 1000*1000*1000:
+		return strings.Replace(fmt.Sprintf("%.1f Mo", float64(n)/1e6), ".", ",", 1)
+	default:
+		return strings.Replace(fmt.Sprintf("%.1f Go", float64(n)/1e9), ".", ",", 1)
+	}
+}
+
+// attachmentLabel : "📎 nom — taille", avec la mention des images intégrées.
+func attachmentLabel(a message.Attachment) string {
+	s := "📎 " + a.Filename + " — " + humanSize(a.Size)
+	if a.Inline {
+		s += " (intégrée au message)"
+	}
+	return s
 }

@@ -25,7 +25,7 @@ type homeScreen struct {
 	tree     *widget.Tree
 	list     *widget.List
 	empty    *widget.Label
-	preview  *messagePreview
+	preview  *messageReader
 	folders  folderTree
 	headers  []appsync.Header
 	folderID string // dossier affiché
@@ -72,16 +72,17 @@ func (c *controller) buildHome() *homeScreen {
 	h.list.OnSelected = func(i widget.ListItemID) {
 		if i < len(h.headers) {
 			h.selected = h.headers[i].ID
-			h.preview.show(h.headers[i])
+			h.preview.open(h.sess, h.headers[i])
 		}
 	}
 	h.empty = widget.NewLabelWithStyle("Synchronisation en cours…", fyne.TextAlignCenter, fyne.TextStyle{Italic: true})
-	h.preview = newMessagePreview()
+	h.preview = newMessageReader(c)
 
-	right := container.NewVSplit(container.NewStack(h.list, container.NewCenter(h.empty)), h.preview.root)
-	right.Offset = 0.6
+	// Trois colonnes : dossiers, liste, lecteur (qui a besoin de hauteur).
+	right := container.NewHSplit(container.NewStack(h.list, container.NewCenter(h.empty)), h.preview.root)
+	right.Offset = 0.42
 	split := container.NewHSplit(h.tree, right)
-	split.Offset = 0.22
+	split.Offset = 0.18
 
 	c.setScreen(container.NewBorder(
 		container.NewVBox(header, h.status, widget.NewSeparator()), nil, nil, nil, split))
@@ -232,76 +233,6 @@ func (r *messageRow) set(h appsync.Header, now time.Time) {
 	r.subject.SetText(listSubject(h))
 	r.date.SetText(listDate(h.Date, now))
 	r.Refresh()
-}
-
-// messagePreview : en-tête et extrait du message sélectionné. L'affichage du
-// contenu complet viendra avec la lecture des .eml.
-type messagePreview struct {
-	root                         fyne.CanvasObject
-	subject, from, to, date, cc  *widget.Label
-	ccRow                        *fyne.Container
-	availability, fragment, hint *widget.Label
-	meta, body                   *fyne.Container
-}
-
-func newMessagePreview() *messagePreview {
-	p := &messagePreview{
-		subject: widget.NewLabelWithStyle("", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		from:    widget.NewLabel(""), to: widget.NewLabel(""), cc: widget.NewLabel(""), date: widget.NewLabel(""),
-		availability: widget.NewLabelWithStyle("", fyne.TextAlignLeading, fyne.TextStyle{Italic: true}),
-		fragment:     widget.NewLabel(""),
-		hint:         widget.NewLabelWithStyle("Sélectionnez un message.", fyne.TextAlignCenter, fyne.TextStyle{Italic: true}),
-	}
-	for _, l := range []*widget.Label{p.subject, p.from, p.to, p.cc} {
-		l.Truncation = fyne.TextTruncateEllipsis
-	}
-	p.fragment.Wrapping = fyne.TextWrapWord
-	p.ccRow = container.NewBorder(nil, nil, widget.NewLabel("Cc :"), nil, p.cc)
-	p.meta = container.NewVBox(
-		p.subject,
-		container.NewBorder(nil, nil, widget.NewLabel("De :"), p.date, p.from),
-		container.NewBorder(nil, nil, widget.NewLabel("À :"), nil, p.to),
-		p.ccRow,
-		p.availability,
-		widget.NewSeparator(),
-	)
-	// Le fragment est au centre d'un Border : son retour à la ligne dispose
-	// de toute la largeur et ne chevauche rien.
-	p.body = container.NewBorder(p.meta, nil, nil, nil, container.NewVScroll(p.fragment))
-	p.root = container.NewStack(p.body, container.NewCenter(p.hint))
-	p.clear()
-	return p
-}
-
-func (p *messagePreview) clear() {
-	p.meta.Hide()
-	p.fragment.SetText("")
-	p.hint.Show()
-	p.body.Refresh()
-}
-
-func (p *messagePreview) show(h appsync.Header) {
-	p.subject.SetText(listSubject(h))
-	p.from.SetText(fullAddress(h.From))
-	p.to.SetText(addressList(h.To))
-	p.cc.SetText(addressList(h.Cc))
-	if len(h.Cc) > 0 {
-		p.ccRow.Show()
-	} else {
-		p.ccRow.Hide()
-	}
-	p.date.SetText(fullDate(h.Date))
-	if h.HasBody {
-		p.availability.SetText("Contenu disponible hors ligne.")
-	} else {
-		p.availability.SetText("Contenu non disponible hors ligne.")
-	}
-	p.fragment.SetText(h.Fragment)
-	p.hint.Hide()
-	p.meta.Show()
-	// Show/Hide ne recalculent pas la mise en page du Border parent.
-	p.meta.Refresh()
-	p.body.Refresh()
 }
 
 // askNewPassword : le serveur refuse le mot de passe qui a ouvert le compte

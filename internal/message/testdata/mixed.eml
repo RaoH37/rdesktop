@@ -1,0 +1,34 @@
+From: =?UTF-8?Q?Alice_Mart=C3=AEn?= <alice@example.test>
+To: Bob <bob@example.test>, carol@example.test
+Cc: =?ISO-8859-1?Q?Dani=E8le?= <daniele@example.test>
+Subject: =?UTF-8?B?UsOpdW5pb24gZGUgbHVuZGk=?=
+Date: Thu, 17 Dec 2026 09:30:00 +0100
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="OUTER"
+
+--OUTER
+Content-Type: multipart/alternative; boundary="ALT"
+
+--ALT
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Bonjour Bob,
+
+La r=C3=A9union est d=C3=A9plac=C3=A9e =C3=A0 14 h. Voici une ligne tr=
+=C3=A8s longue coup=C3=A9e.
+
+> cit=C3=A9
+--ALT
+Content-Type: text/html; charset=utf-8
+
+<p>HTML ignoré</p>
+--ALT--
+--OUTER
+Content-Type: application/pdf
+Content-Disposition: attachment; filename*=UTF-8''compte%20rendu%20%C3%A9t%C3%A9.pdf
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQK
+  JSBmaWN0aWYK
+--OUTER--

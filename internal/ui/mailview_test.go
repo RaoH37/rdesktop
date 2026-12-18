@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/RaoH37/rdesktop/internal/message"
 	appsync "github.com/RaoH37/rdesktop/internal/sync"
 )
 
@@ -73,5 +74,24 @@ func TestSyncStatusText(t *testing.T) {
 	got := syncStatusText(appsync.Status{LastSync: last, Err: errors.New("x")}, "Serveur injoignable.")
 	if !strings.HasPrefix(got, "○ Hors ligne : Serveur injoignable.") || !strings.Contains(got, "14:32") {
 		t.Fatalf("%q", got)
+	}
+}
+
+func TestReaderTexts(t *testing.T) {
+	for n, want := range map[int64]string{0: "0 o", 999: "999 o", 1499: "1 Ko", 2_500_000: "2,5 Mo", 3_200_000_000: "3,2 Go"} {
+		if got := humanSize(n); got != want {
+			t.Errorf("humanSize(%d) = %q, attendu %q", n, got, want)
+		}
+	}
+	if got := readerNotice(&message.Message{}); got != "" {
+		t.Errorf("notice = %q", got)
+	}
+	got := readerNotice(&message.Message{Truncated: true, Unsupported: true})
+	if got != "Message trop long, seul le début est affiché ; jeu de caractères non géré, certains caractères peuvent être mal affichés." {
+		t.Errorf("notice = %q", got)
+	}
+	a := message.Attachment{Filename: "logo.png", Size: 12_000, Inline: true}
+	if got := attachmentLabel(a); got != "📎 logo.png — 12 Ko (intégrée au message)" {
+		t.Errorf("libellé = %q", got)
 	}
 }

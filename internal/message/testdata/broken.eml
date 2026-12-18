@@ -1,0 +1,14 @@
+From: x@example.test
+Subject: test
+Content-Type: multipart/related; boundary=B
+
+--B
+Content-Type: text/plain; charset=koi8-r
+
+abc
+--B
+Content-Type: image/png
+Content-ID: <img1@example.test>
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgo=

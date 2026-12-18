@@ -1,0 +1,8 @@
+From: news@example.test
+Subject: Lettre
+Content-Type: text/html; charset=iso-8859-1
+Content-Transfer-Encoding: 8bit
+
+<html><head><title>T</title><style>p{color:red}</style></head><body>
+<script>alert(1)</script><h1>Titre été</h1><p>Premier&nbsp;paragraphe,
+  sur deux lignes.</p><ul><li>un</li><li>deux &amp; trois</li></ul><img src="https://tracker.example.test/p.gif"><a href="https://example.test">lien</a><!-- commentaire --></body></html>

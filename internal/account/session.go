@@ -7,6 +7,7 @@ import (
 
 	"github.com/RaoH37/rdesktop/internal/carbonio"
 	"github.com/RaoH37/rdesktop/internal/store"
+	appsync "github.com/RaoH37/rdesktop/internal/sync"
 	"github.com/RaoH37/rdesktop/internal/vault"
 )
 
@@ -30,6 +31,7 @@ type Session struct {
 	syncCancel context.CancelFunc
 	syncDone   chan struct{}
 	syncWake   chan struct{}
+	engine     *appsync.Engine // nil sans synchronisation
 }
 
 // Online indique si la dernière connexion au serveur a réussi.

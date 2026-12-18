@@ -110,6 +110,7 @@ func userMessage(err error) string {
 	case errors.Is(err, carbonio.ErrNoToken),
 		errors.Is(err, account.ErrAlreadyExists),
 		errors.Is(err, account.ErrPasswordChanged),
+		errors.Is(err, account.ErrBodyUnavailable),
 		errors.Is(err, account.ErrInvalidInput):
 		return capitalize(err.Error()) + "."
 	}

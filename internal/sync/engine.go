@@ -57,8 +57,12 @@ type Engine struct {
 	Now      func() time.Time // nil : time.Now
 	OnChange func()           // dossiers ou en-têtes modifiés dans la base
 
-	mu     stdsync.Mutex
-	remote Remote
+	mu stdsync.Mutex // une passe à la fois
+
+	// remote est partagé entre la passe en cours et FetchBody.
+	remoteMu  stdsync.Mutex
+	remote    Remote
+	remoteGen int // incrémenté à chaque connexion
 }
 
 // Result résume une passe.
@@ -328,26 +332,51 @@ func (e *Engine) removeBodies(ids []string) {
 }
 
 // do appelle fn avec le Remote courant ; si le token est refusé, se
-// reconnecte et réessaie une seule fois.
+// reconnecte (une seule fois pour tous les appels concurrents) et réessaie
+// une seule fois.
 func (e *Engine) do(ctx context.Context, fn func(Remote) error) error {
-	if e.remote == nil {
-		r, err := e.Connect(ctx, false)
-		if err != nil {
-			return err
-		}
-		e.remote = r
+	r, gen, err := e.getRemote(ctx, -1)
+	if err != nil {
+		return err
 	}
-	err := fn(e.remote)
+	err = fn(r)
 	if !errors.Is(err, carbonio.ErrAuthExpired) {
 		return err
 	}
-	r, err := e.Connect(ctx, true)
-	if err != nil {
-		e.remote = nil
+	if r, _, err = e.getRemote(ctx, gen); err != nil {
 		return err
 	}
-	e.remote = r
 	return fn(r)
+}
+
+// getRemote renvoie le Remote courant, en se connectant s'il n'y en a pas.
+// staleGen ≥ 0 : le Remote de cette génération a vu son token refusé ; on se
+// reconnecte, sauf si un autre appel l'a déjà fait.
+func (e *Engine) getRemote(ctx context.Context, staleGen int) (Remote, int, error) {
+	e.remoteMu.Lock()
+	defer e.remoteMu.Unlock()
+	if e.remote != nil && e.remoteGen != staleGen {
+		return e.remote, e.remoteGen, nil
+	}
+	r, err := e.Connect(ctx, staleGen >= 0)
+	if err != nil {
+		e.remote = nil
+		return nil, 0, err
+	}
+	e.remote = r
+	e.remoteGen++
+	return r, e.remoteGen, nil
+}
+
+// FetchBody télécharge le .eml d'un message à la demande (message plus
+// ancien que BodyDays, ou pas encore téléchargé). Peut tourner pendant une
+// passe de synchronisation.
+func (e *Engine) FetchBody(ctx context.Context, id string) error {
+	m, err := e.Mailbox.GetMessage(ctx, id)
+	if err != nil {
+		return err
+	}
+	return e.download(ctx, store.MessageRef{ID: m.ID, Rev: m.Rev})
 }
 
 func (e *Engine) pageSize() int {

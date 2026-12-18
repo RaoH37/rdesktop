@@ -46,11 +46,13 @@ internal/carbonio/ adaptateur au-dessus de gosoap : seul package qui importe gos
 internal/account/  orchestration : création, déverrouillage, connexion, changement de mot de passe, suppression
 internal/sync/     moteur de synchronisation (lecture) ; chiffre les en-têtes et les .eml (codec.go),
                    les relit pour l'UI ; package nommé "sync" : l'importer avec un alias (appsync)
+internal/message/  lecture d'un .eml (MIME, stdlib uniquement) : en-têtes, texte, pièces jointes
 internal/ui/       Fyne uniquement ; ne fait jamais d'appel réseau ni de SQL
 ```
 
 Dépendances : `ui` → `account` → `sync` → `store`, `vault`, `carbonio` (types seulement : le moteur passe par
-l'interface `sync.Remote`, implémentée par `carbonio.Mailbox`). `store` et `vault` ne dépendent de rien d'interne.
+l'interface `sync.Remote`, implémentée par `carbonio.Mailbox`), et `account` → `message`.
+`store`, `vault` et `message` ne dépendent de rien d'interne.
 L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
 
 ### Multi-comptes et données sur disque
@@ -108,7 +110,9 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
        mot de passe refusé : plus aucune tentative avant `UpdatePassword` (ne pas bloquer le compte).
    - **à faire** : vider `sync_queue` vers le serveur (retry, backoff ; `status` = pending / sending / error) ;
      temps réel par session SOAP + `NoOpRequest` `wait`, la passe ci-dessus restant le rattrapage ;
-     téléchargement à la demande des contenus plus anciens ; dossiers partagés (points de montage).
+     dossiers partagés (points de montage). Marquer comme lu à l'ouverture viendra avec la phase écriture.
+   - `Engine.FetchBody` (téléchargement à la demande) peut tourner pendant une passe : l'accès au
+     `Remote` est protégé (`remoteMu`, génération pour ne se reconnecter qu'une fois).
    - Ces champs et `modseq:` sont fournis par gosoap v2.4.0, vérifiés par gosoap sur Carbonio CE.
 4. Conflits : le serveur fait foi. Si une action échoue définitivement, on annule localement
    et on prévient l'utilisateur.
@@ -125,6 +129,8 @@ dont l'utilisateur est l'auteur :
 pas de fork, pas de `replace` permanent) : **le signaler à l'utilisateur** avec la requête, les champs
 et la raison. Il fait la modification dans gosoap.
 Pour tester une modification locale de gosoap : un `go.work` non versionné qui pointe vers `../gosoap`.
+**État actuel** : le code utilise l'API de gosoap v2.4.0, pas encore publiée. `go.mod` demande encore v2.3.0 :
+le projet ne compile qu'avec le `go.work` local. Quand l'utilisateur aura publié v2.4.0 : `go get github.com/RaoH37/gosoap/v2@v2.4.0`.
 
 Fourni par gosoap v2.4.0 (à la demande de rdesktop) :
 - `FolderResponse` : `Count` (`n`), `ImapModSeq` (`i4ms`, sans accès IMAP requis), `ImapUIDNext`, `ModifiedSequence`, `Revision` ;
@@ -189,7 +195,16 @@ et la placer dans `testdata/`.
   - Les images distantes sont bloquées par défaut : elles servent au pistage.
   - Les liens s'ouvrent dans le navigateur système (`fyne.App.OpenURL`), après affichage de l'URL réelle.
   - Le parseur HTML (`golang.org/x/net/html`) est une nouvelle dépendance directe : demander avant.
-- Les pièces jointes ne sont jamais ouvertes automatiquement.
+- **Repli actuel, sans dépendance** (`internal/message`, choix de l'utilisateur en attendant `x/net/html`) :
+  un mail uniquement HTML est réduit à son texte (balises, scripts, styles, commentaires retirés ;
+  rien n'est chargé). L'UI le signale.
+- **Jeux de caractères** : la stdlib ne connaît que l'UTF-8. UTF-8/ASCII, ISO-8859-1/Windows-1252 et
+  ISO-8859-15 sont décodés à la main (`internal/message/charset.go`) ; les autres donnent des U+FFFD,
+  et l'UI le signale. Couvrir le reste demanderait `golang.org/x/text` (demander avant).
+- Ouverture d'un message (`Session.OpenMessage`) : .eml local, sinon téléchargé à la demande et conservé
+  chiffré. Un .eml altéré renvoie une erreur (jamais de contenu partiel affiché sans le dire).
+- Les pièces jointes ne sont jamais ouvertes automatiquement : seulement « Enregistrer… », déchiffrées
+  et décodées vers le fichier choisi ; nom proposé nettoyé (`safeFilename` : pas de chemin).
 - Tests et fixtures : uniquement des données fictives (`alice@example.test`), jamais de vraies adresses.
 
 ## Conventions de code
