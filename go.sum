@@ -6,8 +6,8 @@ github.com/BurntSushi/toml v1.6.0 h1:dRaEfpa2VI55EwlIW72hMRHdWouJeRF7TPYhI+AUQjk
 github.com/BurntSushi/toml v1.6.0/go.mod h1:ukJfTF/6rtPPRCnwkur4qwRxa8vTRFBF0uk2lLoLwho=
 github.com/FyshOS/fancyfs v0.0.1 h1:kgvm7VvwOMLkYTqSflplp62SlMVWQ2uAoHw9CXwXHYg=
 github.com/FyshOS/fancyfs v0.0.1/go.mod h1:S5SHVz/5R72iCXOxCqdcyTPSlg3JxNd0gaHyGBSrY8A=
-github.com/RaoH37/gosoap/v2 v2.3.0 h1:jwXvKbM7veOvlNOGcS6/tYUo3GClR77eBnG+wBqKryM=
-github.com/RaoH37/gosoap/v2 v2.3.0/go.mod h1:D3RdB0S5KW62oJogWA+ldfisTnnW2BoMaTfmKiuZqNs=
+github.com/RaoH37/gosoap/v2 v2.5.0 h1:UU8avK7uKQmyEnM6ksSJok1Akwbcx2iHis9uipDW5Yw=
+github.com/RaoH37/gosoap/v2 v2.5.0/go.mod h1:D3RdB0S5KW62oJogWA+ldfisTnnW2BoMaTfmKiuZqNs=
 github.com/anthonynsimon/bild v0.14.0 h1:IFRkmKdNdqmexXHfEU7rPlAmdUZ8BDZEGtGHDnGWync=
 github.com/anthonynsimon/bild v0.14.0/go.mod h1:hcvEAyBjTW69qkKJTfpcDQ83sSZHxwOunsseDfeQhUs=
 github.com/clipperhouse/uax29/v2 v2.2.0 h1:ChwIKnQN3kcZteTXMgb1wztSgaU+ZemkgWdohwgs8tY=

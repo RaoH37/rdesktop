@@ -160,16 +160,16 @@ dont l'utilisateur est l'auteur :
 pas de fork, pas de `replace` permanent) : **le signaler à l'utilisateur** avec la requête, les champs
 et la raison. Il fait la modification dans gosoap.
 Pour tester une modification locale de gosoap : un `go.work` non versionné qui pointe vers `../gosoap`.
-**État actuel** : le code utilise l'API de gosoap v2.4.0, pas encore publiée. `go.mod` demande encore v2.3.0 :
-le projet ne compile qu'avec le `go.work` local. Quand l'utilisateur aura publié v2.4.0 : `go get github.com/RaoH37/gosoap/v2@v2.4.0`.
+**État actuel** : `go.mod` demande gosoap v2.5.0 (publiée) ; le projet compile sans `go.work`
+(à vérifier avec `GOWORK=off go build ./...` avant un commit qui touche aux appels gosoap).
 
-Fourni par gosoap v2.4.0 (à la demande de rdesktop) :
+Fourni par gosoap v2.4.0 et v2.5.0 (à la demande de rdesktop) :
 - `FolderResponse` : `Count` (`n`), `ImapModSeq` (`i4ms`, sans accès IMAP requis), `ImapUIDNext`, `ModifiedSequence`, `Revision` ;
 - `SearchRequest` : `ResultModeModseq` (remplit `MessageInfo.ModifiedSequence` et `Tags`), `ModifiedSinceQuery(n)` → `modseq:>n`, `limit` plafonné à 1000 par le serveur ;
 - REST en flux : `GetMessageContent(id)` (.eml), `GetAttachment(id, part)`, `UploadFile(name, type, r)` ;
 - session SOAP : `WithSoapSession(handler)` + `NoOpRequest` avec `Wait` (notifications created/modified/deleted) ;
 - `SaveDraftRequest` ; `RetryWaitingDuration` déprécié (aucun retry dans gosoap : à faire dans l'appli) ;
-- `TagActionRequest` (`NewTagActionSelector`, `WithName`, `WithColor`, `WithRGB`) : ajouté en local, pas encore publié.
+- `TagActionRequest` (`NewTagActionSelector`, `WithName`, `WithColor`, `WithRGB`), depuis v2.5.0.
 
 Reste à faire dans gosoap : 2FA dans `AuthRequest` (reporté).
 

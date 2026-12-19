@@ -4,7 +4,7 @@ go 1.27.1
 
 require (
 	fyne.io/fyne/v2 v2.8.5
-	github.com/RaoH37/gosoap/v2 v2.3.0
+	github.com/RaoH37/gosoap/v2 v2.5.0
 	modernc.org/sqlite v1.64.0
 )
 
