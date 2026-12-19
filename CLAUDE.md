@@ -106,6 +106,8 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
    les deux dans une transaction (`store.QueueMessageAction`), puis `Session.SyncNow`.
    Faits : lu/non lu (aussi à l'ouverture), suivi, déplacer, corbeille, suppression définitive
    (`Session.MarkRead`, `SetFlagged`, `Move`, `Trash`, `DeletePermanently`), un message à la fois dans l'UI.
+   Déplacer : bouton « Déplacer… » ou glisser-déposer d'une ligne de la liste sur un dossier de l'arbre
+   (`message_drag.go` ; vers la corbeille : `Trash`).
    Tant qu'un message a une action `pending`/`sending`, la lecture ne le recrée, ne le modifie ni ne le supprime.
    Couleur d'un dossier (`Session.SetFolderColor`, vue du dossier ouverte par double-clic) : même principe
    (`store.QueueFolderColor`, entité `folder`, une seule action en attente par dossier) ; la couleur n'est pas
@@ -141,7 +143,7 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
      - token refusé (`carbonio.ErrAuthExpired`) : reconnexion avec le mot de passe en mémoire, un seul nouvel essai ;
        mot de passe refusé : plus aucune tentative avant `UpdatePassword` (ne pas bloquer le compte).
    - **à faire** : envoi de mails et brouillons (`SendMsgRequest`, `SaveDraftRequest`, pièces jointes par `UploadFile`) ;
-     sélection multiple et glisser-déposer vers un dossier ; temps réel par session SOAP + `NoOpRequest` `wait`,
+     sélection multiple (et glisser-déposer de plusieurs messages) ; temps réel par session SOAP + `NoOpRequest` `wait`,
      la passe ci-dessus restant le rattrapage ; dossiers partagés (points de montage).
    - `Engine.FetchBody` (téléchargement à la demande) peut tourner pendant une passe : l'accès au
      `Remote` est protégé (`remoteMu`, génération pour ne se reconnecter qu'une fois).
@@ -274,7 +276,13 @@ et la placer dans `testdata/`.
 - Pour étendre un widget, l'embarquer puis appeler `ExtendBaseWidget(self)` dans le constructeur.
 - Clic droit = `fyne.SecondaryTappable` → méthode **`TappedSecondary`**.
 - Pas de tooltip natif : utiliser `TooltipButton` (`internal/ui/tooltip.go`).
-- Pas de drag'n'drop entre widgets : utiliser `dragManager` (`internal/ui/dnd.go`), basé sur `fyne.Draggable`.
+- Pas de drag'n'drop entre widgets : `fyne.Draggable` + fantôme dans la couche `overlay` + test de la cible
+  à la position absolue du pointeur (`internal/ui/dnd.go` pour la démo, `message_drag.go` pour les messages).
+  Un `widget.Tree`/`widget.List` crée des lignes hors écran (position absolue 0,0) : vérifier que le pointeur
+  est dans la zone de l'arbre avant de chercher la ligne.
+- Tests avec `fyne.io/fyne/v2/test` : `test.Drag` ne remplit pas `DragEvent.AbsolutePosition`, et le pilote de
+  test exécute `fyne.Do` tout de suite dans la goroutine appelante (deux tâches `background` touchent alors
+  l'UI en parallèle, ce qui n'arrive pas dans l'appli).
 - Ne pas utiliser `widget.PopUp` pour un élément de survol : il capte la souris.
   Utiliser la couche `overlay` (`internal/ui/overlay.go`).
 - Les listes longues (messages) utilisent `widget.List` (virtualisé), jamais un `VBox` de milliers d'éléments.

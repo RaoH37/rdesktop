@@ -130,15 +130,20 @@ func (a *messageActions) delete() {
 // run applique une action au message sélectionné, en tâche de fond (écriture
 // en base), puis relit l'écran.
 func (a *messageActions) run(action func(context.Context, *account.Session, []string) error) {
-	h := a.h
-	m := h.current()
-	if m == nil {
-		return
+	if m := a.h.current(); m != nil {
+		a.h.runOn(*m, action)
 	}
+}
+
+// runOn applique une action au message m (sélectionné ou non : glisser-déposer),
+// en tâche de fond (écriture en base), puis relit l'écran.
+func (h *homeScreen) runOn(m appsync.Header, action func(context.Context, *account.Session, []string) error) {
 	sess, ids := h.sess, []string{m.ID}
-	h.keepIndex = h.list.Length() // repère pour resélectionner si le message quitte la liste
-	if i := h.indexOf(m.ID); i >= 0 {
-		h.keepIndex = i
+	if m.ID == h.selected {
+		h.keepIndex = h.list.Length() // repère pour resélectionner si le message quitte la liste
+		if i := h.indexOf(m.ID); i >= 0 {
+			h.keepIndex = i
+		}
 	}
 	background(10*time.Second,
 		func(ctx context.Context) (struct{}, error) { return struct{}{}, action(ctx, sess, ids) },

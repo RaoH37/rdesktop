@@ -37,6 +37,10 @@ type homeScreen struct {
 	tags        []appsync.Tag     // triés par nom (sortTags)
 	tagColors   map[string]string // couleur par ID de tag (fond des messages tagués)
 	tagList     *widget.List
+	ov          *overlay          // couche du fantôme de glisser-déposer
+	folderRows  []*folderRow      // lignes créées par l'arbre (cibles du glisser-déposer)
+	drag        *messageDrag      // glisser d'un message en cours, sinon nil
+	dropRow     *folderRow        // dossier surligné pendant le glisser
 	folderID    string            // dossier affiché
 	syncing     string            // dossier en cours de synchronisation (indicateur dans l'arbre)
 	reader      fyne.CanvasObject // lecture d'un message (colonne de droite)
@@ -62,7 +66,11 @@ func (c *controller) buildHome() *homeScreen {
 	h.tree = widget.NewTree(
 		func(id widget.TreeNodeID) []widget.TreeNodeID { return h.folders.children[id] },
 		func(id widget.TreeNodeID) bool { return id == "" || len(h.folders.children[id]) > 0 },
-		func(bool) fyne.CanvasObject { return newFolderRow(h.tapFolder, h.doubleTapFolder, h.folderMenu) },
+		func(bool) fyne.CanvasObject {
+			r := newFolderRow(h.tapFolder, h.doubleTapFolder, h.folderMenu)
+			h.folderRows = append(h.folderRows, r)
+			return r
+		},
 		func(id widget.TreeNodeID, _ bool, o fyne.CanvasObject) {
 			o.(*folderRow).set(id, h.folders.label(id), h.folders.color(id), h.tree.IsBranchOpen(id), id == h.syncing)
 		},
@@ -74,7 +82,7 @@ func (c *controller) buildHome() *homeScreen {
 
 	h.list = widget.NewList(
 		func() int { return len(h.headers) },
-		func() fyne.CanvasObject { return newMessageRow() },
+		func() fyne.CanvasObject { return newMessageRow(h.dragMessage, h.endMessageDrag) },
 		func(i widget.ListItemID, o fyne.CanvasObject) {
 			m := h.headers[i]
 			o.(*messageRow).set(m, time.Now(), messageTagColor(m.Tags, h.tagColors), m.ID == h.selected)
@@ -123,7 +131,8 @@ func (c *controller) buildHome() *homeScreen {
 	split.Offset = 0.18
 
 	h.top = container.NewVBox(h.debugBanner)
-	h.root = container.NewBorder(h.top, nil, nil, nil, split)
+	h.ov = newOverlay()
+	h.root = container.NewStack(container.NewBorder(h.top, nil, nil, nil, split), h.ov.layer)
 	c.showScreen(h.root, h)
 	h.showDebugBanner()
 
@@ -225,11 +234,15 @@ type folderRow struct {
 	icon        *widget.Icon
 	name        *widget.Label
 	activity    *widget.Activity
+	dropBg      *canvas.Rectangle // surlignage de cible du glisser-déposer
+	dropTarget  bool
 }
 
 func newFolderRow(onTap, onDoubleTap func(id string), onMenu func(id string, pos fyne.Position)) *folderRow {
 	r := &folderRow{onTap: onTap, onDoubleTap: onDoubleTap, onMenu: onMenu,
-		icon: widget.NewIcon(theme.FolderIcon()), name: widget.NewLabel(""), activity: widget.NewActivity()}
+		icon: widget.NewIcon(theme.FolderIcon()), name: widget.NewLabel(""), activity: widget.NewActivity(),
+		dropBg: canvas.NewRectangle(color.Transparent)}
+	r.dropBg.StrokeWidth = 2
 	r.name.Truncation = fyne.TextTruncateEllipsis
 	r.activity.Hide()
 	r.ExtendBaseWidget(r)
@@ -276,8 +289,37 @@ func (r *folderRow) setSyncing(syncing bool) {
 	r.Refresh()
 }
 
+// setDropTarget surligne la ligne pendant qu'un message la survole.
+func (r *folderRow) setDropTarget(on bool) {
+	r.dropTarget = on
+	r.applyDropColors()
+}
+
+func (r *folderRow) applyDropColors() {
+	r.dropBg.FillColor, r.dropBg.StrokeColor = color.Transparent, color.Transparent
+	if r.dropTarget {
+		r.dropBg.FillColor = theme.Color(theme.ColorNameSelection)
+		r.dropBg.StrokeColor = theme.Color(theme.ColorNamePrimary)
+	}
+	r.dropBg.CornerRadius = theme.InputRadiusSize()
+	r.dropBg.Refresh()
+}
+
 func (r *folderRow) CreateRenderer() fyne.WidgetRenderer {
-	return widget.NewSimpleRenderer(container.NewBorder(nil, nil, r.icon, r.activity, r.name))
+	row := container.NewStack(r.dropBg, container.NewBorder(nil, nil, r.icon, r.activity, r.name))
+	return &folderRowRenderer{WidgetRenderer: widget.NewSimpleRenderer(row), r: r}
+}
+
+// folderRowRenderer reprend les couleurs du surlignage à chaque Refresh
+// (changement de thème).
+type folderRowRenderer struct {
+	fyne.WidgetRenderer
+	r *folderRow
+}
+
+func (rr *folderRowRenderer) Refresh() {
+	rr.r.applyDropColors()
+	rr.WidgetRenderer.Refresh()
 }
 
 // deleteAccount : action « Supprimer ce compte… » du menu. Les actions en
@@ -455,16 +497,19 @@ func (h *homeScreen) current() *appsync.Header {
 // puis objet). Gras et pastille pour les non lus.
 type messageRow struct {
 	widget.BaseWidget
+	msg                 appsync.Header // message affiché (glisser-déposer)
+	onDrag              func(m appsync.Header, ev *fyne.DragEvent)
+	onDragEnd           func()
 	bg                  *canvas.Rectangle // couleur du premier tag du message
 	from, subject, date *widget.Label
 	icons               [statusCount]*widget.Icon // états, à gauche de la date
 	iconBox, top        *fyne.Container
 }
 
-func newMessageRow() *messageRow {
+func newMessageRow(onDrag func(appsync.Header, *fyne.DragEvent), onDragEnd func()) *messageRow {
 	// Date du modèle au plus large format : List dimensionne les lignes
 	// d'après le modèle.
-	r := &messageRow{bg: canvas.NewRectangle(color.Transparent),
+	r := &messageRow{onDrag: onDrag, onDragEnd: onDragEnd, bg: canvas.NewRectangle(color.Transparent),
 		from: widget.NewLabel(""), subject: widget.NewLabel(""), date: widget.NewLabel("00/00/0000")}
 	r.bg.CornerRadius = theme.InputRadiusSize()
 	r.from.Truncation = fyne.TextTruncateEllipsis
@@ -489,7 +534,29 @@ func (r *messageRow) CreateRenderer() fyne.WidgetRenderer {
 // set affiche le message h ; tagColor : couleur de son premier tag ("" :
 // aucune). Le fond coloré cache le surlignage de sélection de la liste :
 // une ligne taguée sélectionnée est entourée de la couleur d'accent.
+// Dragged, DragEnd : glisser la ligne vers un dossier (message_drag.go).
+func (r *messageRow) Dragged(ev *fyne.DragEvent) {
+	if r.onDrag == nil || r.msg.ID == "" {
+		return
+	}
+	if ev.AbsolutePosition.IsZero() { // pilote qui ne la fournit pas (tests)
+		e := *ev
+		if d := fyne.CurrentApp().Driver(); d != nil {
+			e.AbsolutePosition = d.AbsolutePositionForObject(r).Add(ev.Position).Add(ev.Dragged)
+		}
+		ev = &e
+	}
+	r.onDrag(r.msg, ev)
+}
+
+func (r *messageRow) DragEnd() {
+	if r.onDragEnd != nil {
+		r.onDragEnd()
+	}
+}
+
 func (r *messageRow) set(h appsync.Header, now time.Time, tagColor string, selected bool) {
+	r.msg = h
 	bg := tagBackground(tagColor)
 	var stroke color.Color = color.Transparent
 	if selected && tagColor != "" {
