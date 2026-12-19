@@ -30,7 +30,7 @@ func (c *controller) showPicker(accounts []store.Account) {
 
 	password := widget.NewPasswordEntry()
 	password.SetPlaceHolder("Mot de passe")
-	status := widget.NewLabel("")
+	status := widget.NewLabelWithStyle("", fyne.TextAlignCenter, fyne.TextStyle{})
 	activity := widget.NewActivity()
 	activity.Hide()
 
@@ -70,7 +70,7 @@ func (c *controller) showPicker(accounts []store.Account) {
 		c.showHome()
 	}
 
-	open = widget.NewButton("Ouvrir", func() {
+	open = widget.NewButton("Se connecter", func() {
 		acc, pw := byEmail[choice.Selected], password.Text
 		setBusy(true)
 		status.SetText("Déverrouillage…")
@@ -113,7 +113,8 @@ func (c *controller) showPicker(accounts []store.Account) {
 		widget.NewLabelWithStyle("Choisir un compte", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
 		choice,
 		password,
-		container.NewBorder(nil, nil, nil, container.NewHBox(activity, open), status),
+		status,
+		container.NewCenter(container.NewHBox(activity, open)),
 		changed,
 		widget.NewSeparator(),
 		container.NewHBox(add, remove),
