@@ -51,3 +51,41 @@ func run(name string, args ...string) string {
 	}
 	return string(out)
 }
+
+// systemFontFamilies : familles de polices installées utilisables par Fyne
+// (fichiers .ttf ou .otf ; pas de .ttc ni de Type 1), triées par nom.
+func systemFontFamilies() []string {
+	return parseFontList(run("fc-list", "--format=%{family[0]}|%{file}\n"))
+}
+
+// parseFontList lit la sortie de fc-list "famille|fichier" par ligne.
+func parseFontList(out string) []string {
+	seen := map[string]bool{}
+	var families []string
+	for line := range strings.Lines(out) {
+		family, file, ok := strings.Cut(strings.TrimSpace(line), "|")
+		if !ok || family == "" || !usableFontFile(file) || seen[family] {
+			continue
+		}
+		seen[family] = true
+		families = append(families, family)
+	}
+	sortFamilies(families)
+	return families
+}
+
+// familyFontFiles : fichiers normal et gras d'une famille ("" si
+// introuvables ou inutilisables).
+func familyFontFiles(family string) (regular, bold string) {
+	if strings.ContainsAny(family, ":,\\") { // caractères spéciaux d'un motif fontconfig
+		return "", ""
+	}
+	regular, bold = fcMatch(family+":style=Regular"), fcMatch(family+":bold")
+	if !usableFontFile(regular) {
+		return "", ""
+	}
+	if !usableFontFile(bold) {
+		bold = regular
+	}
+	return regular, bold
+}

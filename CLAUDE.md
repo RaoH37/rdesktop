@@ -61,7 +61,8 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
 
 ```
 <os.UserConfigDir()>/rdesktop/
-  app.db                           comptes : email, URL SOAP, dossier des mails, paramètres KDF, DEK chiffrée
+  app.db                           comptes : email, URL SOAP, dossier des mails, paramètres KDF, DEK chiffrée ;
+                                   préférences d'interface en clair (ui_theme, ui_font, ui_text_size)
   rdesktop.log, rdesktop.log.1     journal (5 Mio puis génération suivante) ; crash.log : piles des plantages
   accounts/<id>/account.db         base du compte (préférences, secrets, sync_queue, sync_state…)
   accounts/<id>/soap-debug.log     trace SOAP, seulement en mode debug du compte (données personnelles en clair)
@@ -284,6 +285,12 @@ et la placer dans `testdata/`.
 - Vérifier un écran sans affichage : `fyne.io/fyne/v2/test` + `Canvas().Capture()` vers un PNG.
 - Aucune opération bloquante (réseau, grosse requête SQL) sur le thread UI.
 - Police : la police système est chargée au lancement. Une police variable ne rend pas le gras (limite connue).
+  Paramètres > Interface (`screen_settings.go`) : thème sombre / clair / fort contraste, police (familles .ttf/.otf :
+  `fc-list` sous Linux, liste de polices courantes sous Windows et macOS) et taille du texte, appliqués tout de suite
+  (`controller.applyUISettings` → nouveau `appTheme` → `Settings().SetTheme`).
+- Changement de thème en cours de route : Fyne rafraîchit tout le contenu de la fenêtre (même caché), mais un
+  élément dessiné à la main (`canvas.Rectangle`…) doit relire `theme.Color` dans le `Refresh` de son renderer.
+  L'écran des paramètres garde l'écran quitté dans la fenêtre, caché, pour qu'il suive le thème.
 
 ### Réseau / sync
 

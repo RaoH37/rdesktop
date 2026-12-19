@@ -1,6 +1,8 @@
 package ui
 
-// ── Point 1 : police et couleurs personnalisées ────────────────────────────
+// Thème de l'application : palette (sombre, claire ou fort contraste),
+// police et taille du texte, réglés dans Paramètres > Interface (voir
+// screen_settings.go) et enregistrés dans les préférences de app.db.
 //
 // Un thème Fyne est une simple implémentation de fyne.Theme (4 méthodes).
 // On surcharge ce qui nous intéresse et on délègue le reste au thème par défaut.
@@ -13,39 +15,124 @@ import (
 	"fyne.io/fyne/v2/theme"
 )
 
-// Palette de l'application (fixe, indépendante du mode clair/sombre du système).
-var (
-	colBackground = color.NRGBA{R: 0x1f, G: 0x24, B: 0x30, A: 0xff}
-	colSurface    = color.NRGBA{R: 0x2d, G: 0x35, B: 0x46, A: 0xff}
-	colInput      = color.NRGBA{R: 0x26, G: 0x2d, B: 0x3b, A: 0xff}
-	colOverlay    = color.NRGBA{R: 0x2a, G: 0x31, B: 0x40, A: 0xff}
-	colForeground = color.NRGBA{R: 0xe6, G: 0xe9, B: 0xef, A: 0xff}
-	colMuted      = color.NRGBA{R: 0x8a, G: 0x93, B: 0xa6, A: 0xff}
-	colPrimary    = color.NRGBA{R: 0xf2, G: 0x8c, B: 0x38, A: 0xff} // orange
-	colHover      = color.NRGBA{R: 0x3a, G: 0x44, B: 0x58, A: 0xff}
-	colSeparator  = color.NRGBA{R: 0x3a, G: 0x42, B: 0x52, A: 0xff}
-	colBorder     = color.NRGBA{R: 0x6a, G: 0x74, B: 0x88, A: 0xff} // bords de champs, radios, cases
+// Thèmes proposés (valeur de la préférence PrefUITheme).
+const (
+	themeDark     = "dark"
+	themeLight    = "light"
+	themeContrast = "contrast"
 )
 
+// palette : couleurs d'un thème.
+type palette struct {
+	background, surface, input, overlay color.NRGBA
+	foreground, muted                   color.NRGBA
+	primary, onPrimary, selection       color.NRGBA
+	hover, separator, border            color.NRGBA
+	variant                             fyne.ThemeVariant // pour les couleurs non surchargées
+}
+
+func rgb(r, g, b uint8) color.NRGBA { return color.NRGBA{R: r, G: g, B: b, A: 0xff} }
+
+var palettes = map[string]palette{
+	themeDark: {
+		background: rgb(0x1f, 0x24, 0x30), surface: rgb(0x2d, 0x35, 0x46),
+		input: rgb(0x26, 0x2d, 0x3b), overlay: rgb(0x2a, 0x31, 0x40),
+		foreground: rgb(0xe6, 0xe9, 0xef), muted: rgb(0x8a, 0x93, 0xa6),
+		primary: rgb(0xf2, 0x8c, 0x38), onPrimary: rgb(0x1f, 0x24, 0x30), // orange
+		selection: color.NRGBA{R: 0xf2, G: 0x8c, B: 0x38, A: 0x55},
+		hover:     rgb(0x3a, 0x44, 0x58), separator: rgb(0x3a, 0x42, 0x52),
+		border:  rgb(0x6a, 0x74, 0x88), // bords de champs, radios, cases
+		variant: theme.VariantDark,
+	},
+	themeLight: {
+		background: rgb(0xf5, 0xf6, 0xf8), surface: rgb(0xe3, 0xe6, 0xeb),
+		input: rgb(0xff, 0xff, 0xff), overlay: rgb(0xff, 0xff, 0xff),
+		foreground: rgb(0x1f, 0x24, 0x30), muted: rgb(0x6b, 0x72, 0x80),
+		primary: rgb(0xc8, 0x62, 0x12), onPrimary: rgb(0xff, 0xff, 0xff), // orange plus foncé : lisible sur fond clair
+		selection: color.NRGBA{R: 0xf2, G: 0x8c, B: 0x38, A: 0x40},
+		hover:     rgb(0xd5, 0xda, 0xe2), separator: rgb(0xd0, 0xd4, 0xdb),
+		border:  rgb(0x8a, 0x92, 0x9f),
+		variant: theme.VariantLight,
+	},
+	themeContrast: {
+		background: rgb(0x00, 0x00, 0x00), surface: rgb(0x1a, 0x1a, 0x1a),
+		input: rgb(0x00, 0x00, 0x00), overlay: rgb(0x0d, 0x0d, 0x0d),
+		foreground: rgb(0xff, 0xff, 0xff), muted: rgb(0xcc, 0xcc, 0xcc),
+		primary: rgb(0xff, 0xd6, 0x0a), onPrimary: rgb(0x00, 0x00, 0x00), // jaune
+		selection: color.NRGBA{R: 0xff, G: 0xd6, B: 0x0a, A: 0x66},
+		hover:     rgb(0x40, 0x40, 0x40), separator: rgb(0xbf, 0xbf, 0xbf),
+		border:  rgb(0xff, 0xff, 0xff),
+		variant: theme.VariantDark,
+	},
+}
+
+// Taille du texte : défaut et bornes proposées (défaut Fyne : 14).
+const (
+	defaultTextSize = 15
+	minTextSize     = 10
+	maxTextSize     = 24
+)
+
+// Police : fontSystem = police d'interface du système, fontBuiltin = police
+// intégrée de Fyne, sinon nom d'une famille installée (systemFontFamilies).
+const (
+	fontSystem  = ""
+	fontBuiltin = "@fyne"
+)
+
+// uiSettings : réglages d'interface enregistrés.
+type uiSettings struct {
+	Theme    string // themeDark, themeLight, themeContrast
+	Font     string // fontSystem, fontBuiltin ou nom de famille
+	TextSize int
+}
+
+func defaultUISettings() uiSettings {
+	return uiSettings{Theme: themeDark, Font: fontSystem, TextSize: defaultTextSize}
+}
+
+// normalize remplace les valeurs inconnues par celles par défaut.
+func (s uiSettings) normalize() uiSettings {
+	if _, ok := palettes[s.Theme]; !ok {
+		s.Theme = themeDark
+	}
+	if s.TextSize < minTextSize || s.TextSize > maxTextSize {
+		s.TextSize = defaultTextSize
+	}
+	return s
+}
+
 type appTheme struct {
+	settings            uiSettings
+	pal                 palette
 	regular, bold, mono fyne.Resource // nil => police par défaut de Fyne
 }
 
 var _ fyne.Theme = (*appTheme)(nil)
 
-// newAppTheme charge les polices système (voir fonts_*.go). Si elles sont
-// introuvables, le thème retombe sur la police intégrée à Fyne : l'appli
-// reste autonome quel que soit le poste.
-func newAppTheme() *appTheme {
-	regularPath, boldPath, monoPath := systemFontFiles()
-	t := &appTheme{
-		regular: loadFont(regularPath),
-		mono:    loadFont(monoPath),
+// newAppTheme construit le thème de s et charge ses polices (fichiers
+// système, voir fonts_*.go : peut lancer fc-match, donc hors du thread UI
+// après le démarrage). Police introuvable : la police intégrée à Fyne prend
+// le relais, l'appli reste autonome quel que soit le poste.
+func newAppTheme(s uiSettings) *appTheme {
+	s = s.normalize()
+	t := &appTheme{settings: s, pal: palettes[s.Theme]}
+	_, _, monoPath := systemFontFiles()
+	t.mono = loadFont(monoPath)
+
+	var regularPath, boldPath string
+	switch s.Font {
+	case fontBuiltin:
+	case fontSystem:
+		regularPath, boldPath, _ = systemFontFiles()
+	default:
+		regularPath, boldPath = familyFontFiles(s.Font)
 	}
+	t.regular = loadFont(regularPath)
 	// Une police "variable" (ex. UbuntuSans[wdth,wght].ttf) contient toutes les
 	// graisses dans un seul fichier ; Fyne n'en rend que l'instance par défaut.
 	// On garde alors la même famille pour le gras plutôt que de mélanger deux polices.
-	if boldPath == regularPath {
+	if boldPath == regularPath || boldPath == "" {
 		t.bold = t.regular
 	} else {
 		t.bold = loadFont(boldPath)
@@ -66,40 +153,41 @@ func loadFont(path string) fyne.Resource {
 }
 
 func (t *appTheme) Color(name fyne.ThemeColorName, _ fyne.ThemeVariant) color.Color {
+	p := &t.pal
 	if s, ok := strings.CutPrefix(string(name), folderColorPrefix); ok {
 		if c, ok := parseFolderColor(s); ok {
 			return c
 		}
-		return colForeground
+		return p.foreground
 	}
 	switch name {
 	case theme.ColorNameBackground:
-		return colBackground
+		return p.background
 	case theme.ColorNameButton, theme.ColorNameHeaderBackground:
-		return colSurface
+		return p.surface
 	case theme.ColorNameInputBackground:
-		return colInput
+		return p.input
 	case theme.ColorNameOverlayBackground, theme.ColorNameMenuBackground:
-		return colOverlay
+		return p.overlay
 	case theme.ColorNameForeground:
-		return colForeground
+		return p.foreground
 	case theme.ColorNamePlaceHolder, theme.ColorNameDisabled:
-		return colMuted
+		return p.muted
 	case theme.ColorNamePrimary, theme.ColorNameFocus:
-		return colPrimary
+		return p.primary
 	case theme.ColorNameForegroundOnPrimary:
-		return colBackground
+		return p.onPrimary
 	case theme.ColorNameHover:
-		return colHover
+		return p.hover
 	case theme.ColorNameSelection:
-		return color.NRGBA{R: 0xf2, G: 0x8c, B: 0x38, A: 0x55}
+		return p.selection
 	case theme.ColorNameSeparator:
-		return colSeparator
+		return p.separator
 	case theme.ColorNameInputBorder:
-		return colBorder
+		return p.border
 	}
-	// Tout le reste : thème par défaut, variante sombre pour rester cohérent.
-	return theme.DefaultTheme().Color(name, theme.VariantDark)
+	// Tout le reste : thème par défaut, dans la variante du thème choisi.
+	return theme.DefaultTheme().Color(name, p.variant)
 }
 
 func (t *appTheme) Font(s fyne.TextStyle) fyne.Resource {
@@ -122,7 +210,7 @@ func (t *appTheme) Icon(name fyne.ThemeIconName) fyne.Resource {
 
 func (t *appTheme) Size(name fyne.ThemeSizeName) float32 {
 	if name == theme.SizeNameText {
-		return 15 // défaut Fyne : 14
+		return float32(t.settings.TextSize)
 	}
 	return theme.DefaultTheme().Size(name)
 }

@@ -276,3 +276,17 @@ func TestSyncIntervalPref(t *testing.T) {
 		t.Fatalf("après réouverture = %v", d)
 	}
 }
+
+func TestAppPref(t *testing.T) {
+	s, _ := newService(t)
+	ctx := context.Background()
+	if v, err := s.AppPref(ctx, "ui_theme"); v != "" || err != nil {
+		t.Fatalf("absente : %q %v", v, err)
+	}
+	if err := s.SetAppPref(ctx, "ui_theme", "light"); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := s.AppPref(ctx, "ui_theme"); v != "light" {
+		t.Fatalf("lue : %q", v)
+	}
+}

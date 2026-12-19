@@ -36,5 +36,18 @@ func (a *sectionHeader) CreateRenderer() fyne.WidgetRenderer {
 	bg := canvas.NewRectangle(theme.Color(theme.ColorNameButton))
 	bg.CornerRadius = theme.InputRadiusSize()
 	row := container.NewBorder(nil, nil, widget.NewIcon(a.icon), nil, a.name)
-	return widget.NewSimpleRenderer(container.NewStack(bg, container.NewPadded(row)))
+	return &sectionHeaderRenderer{WidgetRenderer: widget.NewSimpleRenderer(container.NewStack(bg, container.NewPadded(row))), bg: bg}
+}
+
+// sectionHeaderRenderer reprend la couleur du fond à chaque Refresh
+// (changement de thème).
+type sectionHeaderRenderer struct {
+	fyne.WidgetRenderer
+	bg *canvas.Rectangle
+}
+
+func (r *sectionHeaderRenderer) Refresh() {
+	r.bg.FillColor = theme.Color(theme.ColorNameButton)
+	r.bg.CornerRadius = theme.InputRadiusSize()
+	r.WidgetRenderer.Refresh()
 }

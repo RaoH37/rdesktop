@@ -34,12 +34,15 @@ type controller struct {
 	svc  *account.Service
 	sess *account.Session // nil tant qu'aucun compte n'est ouvert
 	home *homeScreen      // écran principal affiché, sinon nil
+
+	inSettings bool // Paramètres > Interface affiché
+	uiGen      int  // dernier réglage d'interface demandé (applyUISettings)
 }
 
 // Run affiche l'application et bloque jusqu'à la fermeture de la fenêtre.
 func Run(svc *account.Service) {
 	a := app.NewWithID(appID)
-	th := newAppTheme()
+	th := newAppTheme(loadUISettings(context.Background(), svc))
 	a.Settings().SetTheme(th)
 
 	c := &controller{app: a, th: th, svc: svc, win: a.NewWindow("rdesktop")}
@@ -80,7 +83,7 @@ func (c *controller) updateMenu(accounts int) {
 			fyne.NewMenuItem("Diagnostic…", h.showDiagnostic),
 			fyne.NewMenuItemSeparator())
 	}
-	if accounts > 0 {
+	if accounts > 0 && !c.inSettings { // depuis les paramètres, « Annuler » ne saurait où revenir
 		add(fyne.NewMenuItem("Ajouter un nouveau compte…", c.addAccount))
 	}
 	if accounts > 1 && c.sess != nil {
@@ -91,6 +94,7 @@ func (c *controller) updateMenu(accounts int) {
 	}
 	// Fyne ajoute « Quitter » au premier menu : « Fichier » n'est jamais vide.
 	c.win.SetMainMenu(fyne.NewMainMenu(file,
+		fyne.NewMenu("Paramètres", fyne.NewMenuItem("Interface…", c.showSettings)),
 		fyne.NewMenu("Aide", fyne.NewMenuItem("Démo des composants", func() { showDemo(c.app, c.th) })),
 	))
 }
@@ -130,6 +134,7 @@ func (c *controller) setScreen(content fyne.CanvasObject) { c.showScreen(content
 // showScreen affiche content ; home : l'écran principal s'il s'agit de lui.
 func (c *controller) showScreen(content fyne.CanvasObject, home *homeScreen) {
 	c.home = home
+	c.inSettings = false // showSettings le remet après coup
 	c.win.SetContent(content)
 	c.refreshMenu()
 }

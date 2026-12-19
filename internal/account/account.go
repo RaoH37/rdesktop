@@ -325,3 +325,15 @@ func newID() string {
 	rand.Read(b)
 	return hex.EncodeToString(b)
 }
+
+// AppPref lit une préférence globale de l'application (app.db, en clair :
+// réglages d'affichage, rien de sensible) ; "" si elle n'est pas définie.
+func (s *Service) AppPref(ctx context.Context, key string) (string, error) {
+	v, _, err := s.app.GetPref(ctx, key)
+	return v, err
+}
+
+// SetAppPref enregistre une préférence globale de l'application.
+func (s *Service) SetAppPref(ctx context.Context, key, value string) error {
+	return s.app.SetPref(ctx, key, value)
+}

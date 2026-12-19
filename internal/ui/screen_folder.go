@@ -174,22 +174,29 @@ func (s *swatch) MinSize() fyne.Size {
 }
 
 func (s *swatch) CreateRenderer() fyne.WidgetRenderer {
-	dot := canvas.NewCircle(color.Transparent)
-	if c, ok := parseFolderColor(s.value); ok {
-		dot.FillColor = c
-	} else {
-		dot.StrokeColor = theme.Color(theme.ColorNameForeground)
-		dot.StrokeWidth = 1.5
-	}
-	ring := canvas.NewCircle(color.Transparent)
-	if s.selected {
-		ring.StrokeColor = theme.Color(theme.ColorNameForeground)
-		ring.StrokeWidth = 2
-	}
-	return &swatchRenderer{dot: dot, ring: ring}
+	r := &swatchRenderer{s: s, dot: canvas.NewCircle(color.Transparent), ring: canvas.NewCircle(color.Transparent)}
+	r.applyColors()
+	return r
 }
 
-type swatchRenderer struct{ dot, ring *canvas.Circle }
+type swatchRenderer struct {
+	s         *swatch
+	dot, ring *canvas.Circle
+}
+
+// applyColors : couleurs du thème courant (relues à chaque Refresh).
+func (r *swatchRenderer) applyColors() {
+	if c, ok := parseFolderColor(r.s.value); ok {
+		r.dot.FillColor = c
+	} else {
+		r.dot.StrokeColor = theme.Color(theme.ColorNameForeground)
+		r.dot.StrokeWidth = 1.5
+	}
+	if r.s.selected {
+		r.ring.StrokeColor = theme.Color(theme.ColorNameForeground)
+		r.ring.StrokeWidth = 2
+	}
+}
 
 func (r *swatchRenderer) Layout(size fyne.Size) {
 	d := fyne.Min(size.Width, size.Height)
@@ -204,6 +211,10 @@ func (r *swatchRenderer) Layout(size fyne.Size) {
 func (r *swatchRenderer) MinSize() fyne.Size {
 	return fyne.NewSquareSize(theme.IconInlineSize() * 1.6)
 }
-func (r *swatchRenderer) Refresh()                     { canvas.Refresh(r.dot); canvas.Refresh(r.ring) }
+func (r *swatchRenderer) Refresh() {
+	r.applyColors()
+	canvas.Refresh(r.dot)
+	canvas.Refresh(r.ring)
+}
 func (r *swatchRenderer) Objects() []fyne.CanvasObject { return []fyne.CanvasObject{r.ring, r.dot} }
 func (r *swatchRenderer) Destroy()                     {}
