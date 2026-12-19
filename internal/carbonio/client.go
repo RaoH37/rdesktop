@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -99,6 +100,7 @@ func (c *Client) Login(ctx context.Context, soapURL, email, password string) (To
 	if c.HTTP != nil {
 		opts = append(opts, zmailbox.WithHTTPClient(c.HTTP))
 	}
+	opts = append(opts, traceOptions(traceFrom(ctx))...)
 
 	resp, err := zmailbox.New(soapURL, opts...).WithContext(ctx).AuthRequestByPassword()
 	if err != nil {
@@ -110,6 +112,33 @@ func (c *Client) Login(ctx context.Context, soapURL, email, password string) (To
 	// lifetime est en millisecondes.
 	expires := time.Now().Add(time.Duration(resp.Content.Lifetime) * time.Millisecond)
 	return Token{Raw: resp.Content.TOKEN[0].Content, ExpiresAt: expires}, nil
+}
+
+type traceKey struct{}
+
+// WithTrace renvoie un contexte dont les connexions (Login) sont tracées dans
+// trace (voir applog.Trace). Mailbox reçoit sa trace en paramètre.
+func WithTrace(ctx context.Context, trace *slog.Logger) context.Context {
+	if trace == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, traceKey{}, trace)
+}
+
+func traceFrom(ctx context.Context) *slog.Logger {
+	l, _ := ctx.Value(traceKey{}).(*slog.Logger)
+	return l
+}
+
+// traceOptions active le mode debug de gosoap vers trace. gosoap n'écrit et
+// ne prépare rien tant que trace n'est pas actif (il teste Enabled) : la
+// trace peut donc s'allumer et s'éteindre sans reconnexion. Les secrets sont
+// masqués par gosoap, mais pas les adresses ni les contenus.
+func traceOptions(trace *slog.Logger) []zmailbox.ZMailboxOption {
+	if trace == nil {
+		return nil
+	}
+	return []zmailbox.ZMailboxOption{zmailbox.WithDebugMode(), zmailbox.WithLogger(trace)}
 }
 
 // mapError convertit une erreur gosoap en erreur de l'appli, en gardant

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -71,7 +72,7 @@ func (ms *mailServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func testMailbox(srv *httptest.Server) *Mailbox {
 	c := &Client{HTTP: srv.Client()}
-	return c.Mailbox(srv.URL+"/service/soap", Token{Raw: "tok123"})
+	return c.Mailbox(srv.URL+"/service/soap", Token{Raw: "tok123"}, nil)
 }
 
 func TestFolders(t *testing.T) {
@@ -217,5 +218,22 @@ func TestMsgAction(t *testing.T) {
 	err := mb.MsgAction(ctx, "move", []string{"512"}, "999")
 	if !errors.Is(err, ErrServer) || FaultCode(err) != "mail.NO_SUCH_FOLDER" {
 		t.Fatalf("dossier absent : %v", err)
+	}
+}
+
+// Trace (mode debug du compte) : échanges SOAP écrits, token masqué ; rien
+// sans trace.
+func TestTrace(t *testing.T) {
+	ms, srv := newMailServer(t)
+	ms.soap["GetFolderRequest"] = "getfolder.json"
+	var buf strings.Builder
+	trace := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	c := &Client{HTTP: srv.Client()}
+	if _, err := c.Mailbox(srv.URL+"/service/soap", Token{Raw: "tok123"}, trace).Folders(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "GetFolderRequest") || !strings.Contains(out, "soap response") || strings.Contains(out, "tok123") {
+		t.Fatalf("trace = %s", out)
 	}
 }

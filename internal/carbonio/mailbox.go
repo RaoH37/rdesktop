@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -82,7 +83,8 @@ type Mailbox struct {
 }
 
 // Mailbox renvoie une boîte authentifiée par token. Pas d'appel réseau.
-func (c *Client) Mailbox(soapURL string, token Token) *Mailbox {
+// trace (peut être nil) reçoit les échanges SOAP quand il est actif.
+func (c *Client) Mailbox(soapURL string, token Token, trace *slog.Logger) *Mailbox {
 	timeout := c.Timeout
 	if timeout == 0 {
 		timeout = 60 * time.Second
@@ -95,6 +97,7 @@ func (c *Client) Mailbox(soapURL string, token Token) *Mailbox {
 	if c.HTTP != nil {
 		opts = append(opts, zmailbox.WithHTTPClient(c.HTTP))
 	}
+	opts = append(opts, traceOptions(trace)...)
 	return &Mailbox{zm: zmailbox.New(soapURL, opts...)}
 }
 

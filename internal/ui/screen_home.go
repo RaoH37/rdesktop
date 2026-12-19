@@ -21,18 +21,20 @@ type homeScreen struct {
 	c    *controller
 	sess *account.Session
 
-	status   *widget.Label
-	tree     *widget.Tree
-	list     *widget.List
-	empty    *widget.Label
-	preview  *messageReader
-	actions  *messageActions
-	folders  folderTree
-	headers  []appsync.Header
-	folderID string // dossier affiché
-	selected string // message sélectionné
-	loadGen  int    // ignore les chargements dépassés
-	asking   bool   // dialogue de nouveau mot de passe ouvert
+	status      *widget.Label
+	debugBanner *widget.Label
+	top         *fyne.Container // en-tête, statut et bandeau
+	tree        *widget.Tree
+	list        *widget.List
+	empty       *widget.Label
+	preview     *messageReader
+	actions     *messageActions
+	folders     folderTree
+	headers     []appsync.Header
+	folderID    string // dossier affiché
+	selected    string // message sélectionné
+	loadGen     int    // ignore les chargements dépassés
+	asking      bool   // dialogue de nouveau mot de passe ouvert
 	// keepIndex ≥ 0 : après une action, position à resélectionner si le
 	// message a quitté la liste (déplacé, supprimé).
 	keepIndex int
@@ -51,8 +53,10 @@ func (c *controller) buildHome() *homeScreen {
 	})
 	header := container.NewBorder(nil, nil,
 		widget.NewLabelWithStyle(h.sess.Account.Email, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		container.NewHBox(syncBtn, widget.NewButton("Changer de compte", c.switchAccount)),
+		container.NewHBox(syncBtn, widget.NewButton("Diagnostic…", h.showDiagnostic),
+			widget.NewButton("Changer de compte", c.switchAccount)),
 	)
+	h.debugBanner = newDebugBanner()
 
 	h.tree = widget.NewTree(
 		func(id widget.TreeNodeID) []widget.TreeNodeID { return h.folders.children[id] },
@@ -99,8 +103,9 @@ func (c *controller) buildHome() *homeScreen {
 	split := container.NewHSplit(h.tree, right)
 	split.Offset = 0.18
 
-	c.setScreen(container.NewBorder(
-		container.NewVBox(header, h.status, widget.NewSeparator()), nil, nil, nil, split))
+	h.top = container.NewVBox(header, h.status, h.debugBanner, widget.NewSeparator())
+	c.setScreen(container.NewBorder(h.top, nil, nil, nil, split))
+	h.showDebugBanner()
 
 	h.reload()
 	sess := h.sess

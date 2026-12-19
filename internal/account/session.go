@@ -3,6 +3,7 @@ package account
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -29,6 +30,10 @@ type Session struct {
 	// passwordRejected : le serveur a refusé le mot de passe ; on ne le
 	// réessaie plus avant UpdatePassword.
 	passwordRejected bool
+
+	logger *slog.Logger  // journal du compte (voir newSession)
+	level  slog.LevelVar // Debug en mode debug
+	trace  *applog.Trace // trace SOAP, active en mode debug
 
 	syncCancel context.CancelFunc
 	syncDone   chan struct{}
@@ -60,7 +65,7 @@ func (s *Session) Connect(ctx context.Context) error {
 	pw := s.password
 	s.mu.Unlock()
 
-	token, err := s.svc.auth.Login(ctx, s.Account.SOAPURL, s.Account.Email, pw)
+	token, err := s.svc.auth.Login(carbonio.WithTrace(ctx, s.trace.Logger()), s.Account.SOAPURL, s.Account.Email, pw)
 	if err != nil {
 		s.log().Warn("connexion échouée", applog.Err(err))
 		s.setOffline()
@@ -80,7 +85,7 @@ func (s *Session) Connect(ctx context.Context) error {
 // UpdatePassword : le mot de passe a changé sur le serveur pendant que le
 // compte est ouvert. Le nouveau est vérifié en ligne, puis protège le compte local.
 func (s *Session) UpdatePassword(ctx context.Context, newPassword string) error {
-	token, err := s.svc.auth.Login(ctx, s.Account.SOAPURL, s.Account.Email, newPassword)
+	token, err := s.svc.auth.Login(carbonio.WithTrace(ctx, s.trace.Logger()), s.Account.SOAPURL, s.Account.Email, newPassword)
 	if err != nil {
 		s.log().Warn("nouveau mot de passe refusé", applog.Err(err))
 		return err
@@ -98,6 +103,7 @@ func (s *Session) UpdatePassword(ctx context.Context, newPassword string) error 
 // secrets en mémoire.
 func (s *Session) Close() error {
 	s.stopSync()
+	s.trace.Stop(false) // conservée : le mode debug reste actif au prochain lancement
 	s.mu.Lock()
 	s.password, s.token, s.online = "", carbonio.Token{}, false
 	s.mu.Unlock()

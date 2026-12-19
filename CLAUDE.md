@@ -64,6 +64,7 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
   app.db                           comptes : email, URL SOAP, dossier des mails, paramètres KDF, DEK chiffrée
   rdesktop.log, rdesktop.log.1     journal (5 Mio puis génération suivante) ; crash.log : piles des plantages
   accounts/<id>/account.db         base du compte (préférences, secrets, sync_queue, sync_state…)
+  accounts/<id>/soap-debug.log     trace SOAP, seulement en mode debug du compte (données personnelles en clair)
   accounts/<id>/mail/              .eml chiffrés (ou <dossier choisi par l'utilisateur>/<id>)
 ```
 
@@ -205,8 +206,15 @@ et la placer dans `testdata/`.
   ID d'éléments du serveur, codes de faute). Une erreur se journalise **toujours** par `applog.Err(err)`
   (sa catégorie : `unreachable`, `server:<code>`…), **jamais** par son texte, qui peut citer une adresse
   (message d'une faute SOAP) ou un chemin. Nouvelle erreur sentinelle → `applog.RegisterKind` dans un `init`.
-  Niveau Info par défaut ; `RDESKTOP_LOG=debug` ajoute les passes sans changement et le détail par dossier.
-  Le mode debug de gosoap (`WithDebugMode`, qui trace les requêtes) reste **désactivé**.
+  Niveau Info par défaut.
+  **Mode debug** : préférence du compte (`PrefDebug` dans account.db, `Session.SetDebug`, bouton « Diagnostic… »
+  de l'UI, pas de variable d'environnement), conservée jusqu'à ce que l'utilisateur la désactive. Il fait passer
+  le journal du compte au niveau Debug (`applog.WithLevel` + `slog.LevelVar`, sans toucher aux autres comptes)
+  et trace les échanges SOAP complets dans `accounts/<id>/soap-debug.log` (`applog.Trace`, 20 Mio tournants).
+  Cette trace contient des données personnelles en clair (gosoap ne masque que les secrets) : avertissement
+  avant l'activation, bandeau tant qu'il est actif, fichier effacé à la désactivation.
+  gosoap reçoit toujours `WithDebugMode` + `WithLogger(trace)` (et la trace de `Login` via `carbonio.WithTrace(ctx)`) :
+  il ne prépare ni n'écrit rien tant que la trace est arrêtée (`Enabled` faux), d'où l'activation sans reconnexion.
   Des tests vérifient l'absence de données personnelles (`TestLogHasNoPersonalData`, `TestSessionLogHasNoPersonalData`).
 - TLS vérifié par défaut. Un éventuel « accepter un certificat auto-signé » doit être explicite,
   restreint à un serveur et mémorisé (empreinte).

@@ -9,6 +9,12 @@
 // Fichiers, dans le dossier de config de l'appli :
 //   - rdesktop.log (et rdesktop.log.1, la génération précédente) : journal tournant ;
 //   - crash.log : sortie d'un plantage (pile d'appels), voir Open.
+//
+// Mode debug d'un compte (préférence du compte, voir account.Session.SetDebug) :
+// le journal de ce compte passe au niveau Debug (WithLevel), et les échanges
+// SOAP complets sont tracés dans un fichier à part (Trace). Cette trace,
+// elle, contient des données personnelles : elle n'existe que sur demande
+// explicite de l'utilisateur et est effacée quand il désactive le mode.
 package applog
 
 import (
@@ -21,7 +27,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
-	"strings"
 	stdsync "sync"
 )
 
@@ -32,8 +37,8 @@ const (
 	CrashFileName = "crash.log"
 	// MaxSize : taille à partir de laquelle le journal change de génération.
 	MaxSize = 5 << 20
-	// LevelEnv : variable d'environnement du niveau ("debug" pour plus de détails).
-	LevelEnv = "RDESKTOP_LOG"
+	// TraceMaxSize : idem pour la trace SOAP.
+	TraceMaxSize = 20 << 20
 )
 
 // Discard renvoie un logger qui n'écrit rien (valeur par défaut des packages).
@@ -47,18 +52,10 @@ func Or(l *slog.Logger) *slog.Logger {
 	return l
 }
 
-// LevelFromEnv lit le niveau dans LevelEnv : Info par défaut.
-func LevelFromEnv() slog.Level {
-	if strings.EqualFold(os.Getenv(LevelEnv), "debug") {
-		return slog.LevelDebug
-	}
-	return slog.LevelInfo
-}
-
-// Open ouvre le journal tournant de dir et redirige la sortie des plantages
-// (panics, y compris dans les goroutines) vers crash.log. L'appelant ferme
-// le io.Closer à la sortie.
-func Open(dir string, level slog.Level) (*slog.Logger, io.Closer, error) {
+// Open ouvre le journal tournant de dir (niveau Info, voir WithLevel) et
+// redirige la sortie des plantages (panics, y compris dans les goroutines)
+// vers crash.log. L'appelant ferme le io.Closer à la sortie.
+func Open(dir string) (*slog.Logger, io.Closer, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, nil, err
 	}
@@ -75,7 +72,127 @@ func Open(dir string, level slog.Level) (*slog.Logger, io.Closer, error) {
 			crash.Close()
 		}
 	}
-	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: level})), closers, nil
+	base := slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelDebug})
+	return slog.New(&levelHandler{base: base, level: slog.LevelInfo}), closers, nil
+}
+
+// levelHandler filtre un handler qui accepte tout (base) selon un niveau
+// propre : chaque compte peut avoir le sien sur le même fichier.
+type levelHandler struct {
+	base  slog.Handler
+	level slog.Leveler
+}
+
+func (h *levelHandler) Enabled(ctx context.Context, l slog.Level) bool {
+	return l >= h.level.Level() && h.base.Enabled(ctx, l)
+}
+
+func (h *levelHandler) Handle(ctx context.Context, r slog.Record) error { return h.base.Handle(ctx, r) }
+
+func (h *levelHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return &levelHandler{base: h.base.WithAttrs(attrs), level: h.level}
+}
+
+func (h *levelHandler) WithGroup(name string) slog.Handler {
+	return &levelHandler{base: h.base.WithGroup(name), level: h.level}
+}
+
+// WithLevel renvoie l avec le niveau level (un *slog.LevelVar permet de le
+// changer à chaud). Sans effet sur un logger qui ne vient pas de Open.
+func WithLevel(l *slog.Logger, level slog.Leveler) *slog.Logger {
+	if h, ok := l.Handler().(*levelHandler); ok {
+		return slog.New(&levelHandler{base: h.base, level: level})
+	}
+	return l
+}
+
+// Trace est la trace SOAP d'un compte en mode debug. Son logger (Logger) est
+// donné une fois pour toutes à gosoap (WithDebugMode + WithLogger) : il
+// n'écrit rien tant que Start n'a pas été appelé, et gosoap ne prépare
+// alors aucune trace (il teste Enabled). Activer ou couper la trace ne
+// demande donc pas de reconnexion.
+type Trace struct {
+	mu     stdsync.Mutex
+	w      *rotating // nil : trace arrêtée
+	logger *slog.Logger
+}
+
+// NewTrace renvoie une trace arrêtée.
+func NewTrace() *Trace {
+	t := &Trace{}
+	t.logger = slog.New(&traceHandler{t: t, h: slog.NewTextHandler(t, &slog.HandlerOptions{Level: slog.LevelDebug})})
+	return t
+}
+
+// Logger renvoie le logger à donner à gosoap.
+func (t *Trace) Logger() *slog.Logger { return t.logger }
+
+// Active indique si la trace écrit.
+func (t *Trace) Active() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.w != nil
+}
+
+// Start écrit la trace dans path (ajout ; path+".1" pour la génération précédente).
+func (t *Trace) Start(path string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.w != nil {
+		return nil
+	}
+	w, err := openRotating(path, TraceMaxSize)
+	if err != nil {
+		return err
+	}
+	t.w = w
+	return nil
+}
+
+// Stop arrête la trace ; remove efface aussi ses fichiers.
+func (t *Trace) Stop(remove bool) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.w == nil {
+		return nil
+	}
+	err := t.w.Close()
+	if remove {
+		for _, p := range []string{t.w.path, t.w.path + ".1"} {
+			if rerr := os.Remove(p); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+				err = errors.Join(err, rerr)
+			}
+		}
+	}
+	t.w = nil
+	return err
+}
+
+// Write : sortie du handler texte de la trace.
+func (t *Trace) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	w := t.w
+	t.mu.Unlock()
+	if w == nil {
+		return len(p), nil // arrêtée entre Enabled et Write : on jette
+	}
+	return w.Write(p)
+}
+
+type traceHandler struct {
+	t *Trace
+	h slog.Handler
+}
+
+func (h *traceHandler) Enabled(ctx context.Context, l slog.Level) bool {
+	return h.t.Active() && h.h.Enabled(ctx, l)
+}
+func (h *traceHandler) Handle(ctx context.Context, r slog.Record) error { return h.h.Handle(ctx, r) }
+func (h *traceHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return &traceHandler{t: h.t, h: h.h.WithAttrs(attrs)}
+}
+func (h *traceHandler) WithGroup(name string) slog.Handler {
+	return &traceHandler{t: h.t, h: h.h.WithGroup(name)}
 }
 
 type multiCloser []io.Closer

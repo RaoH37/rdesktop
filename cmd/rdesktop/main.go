@@ -4,6 +4,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"log/slog"
 	"os"
 	"runtime"
 
@@ -29,7 +30,7 @@ func run() error {
 
 	// Journal : métadonnées seulement (voir internal/applog). Sans journal,
 	// l'appli fonctionne quand même.
-	logger, closer, err := applog.Open(root, applog.LevelFromEnv())
+	logger, closer, err := applog.Open(root)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "journal indisponible :", err)
 		logger = applog.Discard()
@@ -46,8 +47,8 @@ func run() error {
 		return err
 	}
 	svc.Log = logger
-	svc.Remote = func(soapURL string, token carbonio.Token) appsync.Remote {
-		return client.Mailbox(soapURL, token)
+	svc.Remote = func(soapURL string, token carbonio.Token, trace *slog.Logger) appsync.Remote {
+		return client.Mailbox(soapURL, token, trace)
 	}
 	defer svc.Close()
 

@@ -203,7 +203,7 @@ func (s *Service) Create(ctx context.Context, in NewAccount) (_ *Session, err er
 		return nil, err
 	}
 
-	sess := &Session{Account: acc, Vault: v, Mailbox: mb, svc: s, password: in.Password}
+	sess := s.newSession(ctx, acc, v, mb, in.Password)
 	sess.setOnline(token)
 	sess.log().Info("compte créé", "custom_mail_dir", in.MailRoot != "", "body_days", in.BodyDays)
 	return sess, nil
@@ -232,7 +232,7 @@ func (s *Service) Unlock(ctx context.Context, id, password string) (*Session, er
 	}
 	acc.LastUsedAt = now
 	s.log().Info("compte déverrouillé", "account", id)
-	return &Session{Account: acc, Vault: v, Mailbox: mb, svc: s, password: password}, nil
+	return s.newSession(ctx, acc, v, mb, password), nil
 }
 
 // Rekey sert quand le mot de passe a été changé sur le serveur et que

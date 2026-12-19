@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/RaoH37/rdesktop/internal/applog"
 	"github.com/RaoH37/rdesktop/internal/carbonio"
 	appsync "github.com/RaoH37/rdesktop/internal/sync"
 )
@@ -82,7 +83,7 @@ func TestSessionSync(t *testing.T) {
 	s, auth := newService(t)
 	var tokens []string
 	var gen atomic.Int32
-	s.Remote = func(_ string, tok carbonio.Token) appsync.Remote {
+	s.Remote = func(_ string, tok carbonio.Token, _ *slog.Logger) appsync.Remote {
 		tokens = append(tokens, tok.Raw)
 		return fakeRemote{gen: int(gen.Load()), server: &gen}
 	}
@@ -146,7 +147,7 @@ func TestSessionSync(t *testing.T) {
 func TestOpenMessage(t *testing.T) {
 	s, _ := newService(t)
 	var gen atomic.Int32
-	s.Remote = func(string, carbonio.Token) appsync.Remote { return fakeRemote{server: &gen} }
+	s.Remote = func(string, carbonio.Token, *slog.Logger) appsync.Remote { return fakeRemote{server: &gen} }
 	sess := create(t, s, alice)
 	ctx := context.Background()
 
@@ -186,7 +187,7 @@ func TestSessionActions(t *testing.T) {
 	s, _ := newService(t)
 	var gen atomic.Int32
 	var actions []string
-	s.Remote = func(string, carbonio.Token) appsync.Remote {
+	s.Remote = func(string, carbonio.Token, *slog.Logger) appsync.Remote {
 		return fakeRemote{server: &gen, actions: &actions}
 	}
 	sess := create(t, s, alice)
@@ -235,7 +236,7 @@ func TestSessionLogHasNoPersonalData(t *testing.T) {
 	var buf syncBuffer
 	s.Log = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	var gen atomic.Int32
-	s.Remote = func(string, carbonio.Token) appsync.Remote { return fakeRemote{server: &gen} }
+	s.Remote = func(string, carbonio.Token, *slog.Logger) appsync.Remote { return fakeRemote{server: &gen} }
 	create(t, s, alice).Close()
 	ctx := context.Background()
 	accs, _ := s.List(ctx)
@@ -283,4 +284,72 @@ func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+func TestDebugMode(t *testing.T) {
+	s, _ := newService(t)
+	logDir := t.TempDir()
+	logger, closer, err := applog.Open(logDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closer.Close()
+	s.Log = logger
+	var gen atomic.Int32
+	var traces []*slog.Logger
+	s.Remote = func(_ string, _ carbonio.Token, trace *slog.Logger) appsync.Remote {
+		traces = append(traces, trace)
+		return fakeRemote{server: &gen}
+	}
+	ctx := context.Background()
+	sess := create(t, s, alice)
+	if sess.Debug() {
+		t.Fatal("mode debug actif par défaut")
+	}
+	statuses := make(chan appsync.Status, 10)
+	sess.StartSync(func(st appsync.Status) { statuses <- st }, nil)
+	waitStatus(t, statuses) // passe avec changements : Info
+	sess.SyncNow()
+	waitStatus(t, statuses) // passe sans changement : Debug, non écrite
+
+	if err := sess.SetDebug(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(sess.TracePath()); err != nil {
+		t.Fatalf("trace absente : %v", err)
+	}
+	sess.SyncNow()
+	waitStatus(t, statuses) // passe sans changement : écrite en mode debug
+	if len(traces) == 0 || !traces[0].Enabled(ctx, slog.LevelDebug) {
+		t.Fatal("trace non transmise au serveur")
+	}
+	sess.Close()
+
+	// Conservé d'un lancement à l'autre.
+	accs, _ := s.List(ctx)
+	sess, err = s.Unlock(ctx, accs[0].ID, "pw1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sess.Debug() {
+		t.Fatal("mode debug perdu au déverrouillage")
+	}
+	if err := sess.SetDebug(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(sess.TracePath()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("trace non effacée à la désactivation")
+	}
+	if traces[0].Enabled(ctx, slog.LevelDebug) {
+		t.Fatal("trace encore active")
+	}
+	sess.Close()
+
+	out, _ := os.ReadFile(filepath.Join(logDir, applog.FileName))
+	got := string(out)
+	if strings.Count(got, "passe de synchronisation") != 2 || !strings.Contains(got, "level=DEBUG") ||
+		!strings.Contains(got, "mode debug actif") ||
+		!strings.Contains(got, "mode debug désactivé") || strings.Contains(got, "@") {
+		t.Fatalf("journal = %s", got)
+	}
 }

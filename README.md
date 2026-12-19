@@ -45,7 +45,9 @@ internal/applog/    journal technique (log/slog), sans données personnelles
 - Les mails (`.eml`) et les métadonnées sensibles sont chiffrés (AES-256-GCM).
 - Hors ligne, les actions (lu, suivi, déplacer, supprimer) s'appliquent tout de suite et partent au retour du réseau.
 - Journal technique, sans données personnelles : `rdesktop.log` dans le dossier de config
-  (`~/.config/rdesktop/` sous Linux), `crash.log` en cas de plantage. Plus de détails : `RDESKTOP_LOG=debug`.
+  (`~/.config/rdesktop/` sous Linux), `crash.log` en cas de plantage.
+- Mode debug par compte (bouton « Diagnostic… ») : journal détaillé et trace des échanges avec le serveur,
+  à transmettre à l'administrateur. La trace contient des données personnelles ; elle est effacée à la désactivation.
 - La 2FA n'est pas encore gérée.
 - Menu Aide > Démo des composants : fenêtre de référence des composants maison.
 - Détails et règles du projet : voir `CLAUDE.md`.

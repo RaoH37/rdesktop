@@ -2,6 +2,7 @@ package account
 
 import (
 	"context"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -14,7 +15,8 @@ const SyncInterval = 5 * time.Minute
 
 // RemoteFactory crée l'accès à la boîte du serveur à partir d'un token
 // (carbonio.Client.Mailbox en production, un faux serveur dans les tests).
-type RemoteFactory func(soapURL string, token carbonio.Token) appsync.Remote
+// trace reçoit les échanges SOAP en mode debug (voir applog.Trace).
+type RemoteFactory func(soapURL string, token carbonio.Token, trace *slog.Logger) appsync.Remote
 
 // StartSync lance la synchronisation en tâche de fond, jusqu'à Close.
 // onStatus et onChange (peuvent être nil) sont appelés depuis la goroutine
@@ -94,7 +96,7 @@ func (s *Session) remote(ctx context.Context, renew bool) (appsync.Remote, error
 		}
 		tok = s.Token()
 	}
-	return s.svc.Remote(s.Account.SOAPURL, tok), nil
+	return s.svc.Remote(s.Account.SOAPURL, tok, s.trace.Logger()), nil
 }
 
 // Folders renvoie les dossiers de la base locale, déchiffrés.

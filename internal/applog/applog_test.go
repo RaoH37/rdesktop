@@ -80,13 +80,53 @@ func TestRotation(t *testing.T) {
 	}
 }
 
-func TestLevelFromEnv(t *testing.T) {
-	t.Setenv(LevelEnv, "DEBUG")
-	if LevelFromEnv() != slog.LevelDebug {
-		t.Fatal("niveau debug non lu")
+func TestWithLevel(t *testing.T) {
+	dir := t.TempDir()
+	l, c, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Setenv(LevelEnv, "")
-	if LevelFromEnv() != slog.LevelInfo {
-		t.Fatal("niveau par défaut")
+	var lv slog.LevelVar
+	acc := WithLevel(l, &lv).With("account", "a1")
+	l.Debug("global debug")
+	acc.Debug("compte debug 1")
+	lv.Set(slog.LevelDebug)
+	acc.Debug("compte debug 2")
+	l.Info("global info")
+	c.Close()
+	out, _ := os.ReadFile(filepath.Join(dir, FileName))
+	got := string(out)
+	if strings.Contains(got, "global debug") || strings.Contains(got, "compte debug 1") ||
+		!strings.Contains(got, "compte debug 2") || !strings.Contains(got, "account=a1") || !strings.Contains(got, "global info") {
+		t.Fatalf("journal = %s", got)
+	}
+}
+
+func TestTrace(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "soap-debug.log")
+	tr := NewTrace()
+	l := tr.Logger()
+	if l.Enabled(context.Background(), slog.LevelDebug) {
+		t.Fatal("trace arrêtée mais active")
+	}
+	l.Debug("avant")
+	if err := tr.Start(path); err != nil {
+		t.Fatal(err)
+	}
+	l.Debug("pendant", "body", "{}")
+	if err := tr.Stop(false); err != nil {
+		t.Fatal(err)
+	}
+	l.Debug("après")
+	out, _ := os.ReadFile(path)
+	if got := string(out); strings.Contains(got, "avant") || !strings.Contains(got, "pendant") || strings.Contains(got, "après") {
+		t.Fatalf("trace = %s", got)
+	}
+	tr.Start(path)
+	if err := tr.Stop(true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal("trace non effacée")
 	}
 }
