@@ -112,6 +112,9 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
    **Exception, en ligne seulement** : création d'un sous-dossier (clic droit sur un dossier, `Session.CreateFolder`
    → `Engine.CreateFolder`, `CreateFolderRequest`) ; pas d'ID provisoire hors ligne, le dossier est inséré en base
    dès la réponse du serveur (`store.UpsertFolder`). Hors ligne : `account.ErrNeedsServer`.
+   De même pour la création d'un tag (clic droit sur le titre « Tags » sous l'arbre, `Session.CreateTag`
+   → `Engine.CreateTag`, `CreateTagRequest`, `store.UpsertTag`). Renommer, recolorer ou supprimer un tag
+   (clic droit sur un tag, entrées grisées) attend `TagActionRequest` dans gosoap.
 3. Le moteur de sync (`internal/sync`, lancé par `Session.StartSync`, une passe toutes les N min,
    1 min après une erreur, ou sur `Session.SyncNow`) ; N = préférence `sync_interval` du compte
    (5 par défaut, 1 à 1440, Fichier > « Propriétés du compte… », `Session.SetSyncInterval`,
@@ -123,7 +126,8 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
      rétablit l'état du serveur, et `Result.Rejected` fait prévenir l'utilisateur. `sending` repasse `pending` au lancement ;
      `nei` (ID introuvables) dans la réponse = `ErrNotFound` ; une suppression déjà faite compte comme réussie.
    - **fait (lecture)**, sans `SyncRequest` — détail en tête de `internal/sync/engine.go` :
-     - `GetFolderRequest` remplace la liste locale des dossiers (table `folders`) ;
+     - `GetFolderRequest` remplace la liste locale des dossiers (table `folders`),
+       puis `GetTagRequest` celle des tags (table `tags`, nom et couleur chiffrés) ;
      - dossiers dont `i4ms` ≠ `synced_modseq` ou dont le nombre local ≠ `n` :
        `SearchRequest` `inid:"<id>" modseq:>N` (mode MODSEQ ; parcours complet la première fois) ;
      - **ensuite seulement** (sinon un déplacement passe pour une suppression) : si le nombre local ≠ `n`,
@@ -163,7 +167,9 @@ Fourni par gosoap v2.4.0 (à la demande de rdesktop) :
 - session SOAP : `WithSoapSession(handler)` + `NoOpRequest` avec `Wait` (notifications created/modified/deleted) ;
 - `SaveDraftRequest` ; `RetryWaitingDuration` déprécié (aucun retry dans gosoap : à faire dans l'appli).
 
-Reste à faire dans gosoap : 2FA dans `AuthRequest` (reporté).
+Reste à faire dans gosoap : 2FA dans `AuthRequest` (reporté) ; `TagActionRequest`
+(`op` = `rename`, `color`, `delete` ; `id`, `name`, `color`, `rgb` ; réponse `action` avec `id`, `op`)
+pour modifier et supprimer les tags.
 
 Exemple de requête au format JSON (pour lire les traces gosoap) :
 
@@ -185,6 +191,7 @@ Requêtes principales :
 | Infos du compte, identités, signatures | `GetInfoRequest` | `urn:zimbraAccount` |
 | Arborescence des dossiers | `GetFolderRequest` | `urn:zimbraMail` |
 | Création, couleur d'un dossier | `CreateFolderRequest`, `FolderActionRequest` `op=color` | `urn:zimbraMail` |
+| Tags : liste, création, modification | `GetTagRequest`, `CreateTagRequest`, `TagActionRequest` | `urn:zimbraMail` |
 | ~~Sync incrémentale~~ | ~~`SyncRequest`~~ **interdit** (option ActiveSync payante) | |
 | Détection des changements | `GetFolderRequest` (`n`, `i4ms`, `i4next` par dossier) | `urn:zimbraMail` |
 | Contenu d'un dossier, recherche | `SearchRequest` `types=message`, `query=inid:"<id>"`, pagination `offset`/`limit`/`more` | `urn:zimbraMail` |

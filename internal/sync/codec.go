@@ -29,6 +29,15 @@ type Folder struct {
 	SyncedAt time.Time // dernière synchronisation ; zéro : jamais
 }
 
+// Tag est un tag déchiffré, prêt à afficher.
+type Tag struct {
+	ID     string
+	Name   string
+	Color  string // comme Folder.Color
+	Unread int
+	Count  int
+}
+
 // Header est l'en-tête déchiffré d'un message, prêt à afficher.
 type Header struct {
 	ID       string
@@ -65,6 +74,7 @@ type recipients struct {
 // ailleurs dans la base ne se déchiffre pas.
 func folderAAD(id string) string         { return "folder:" + id + ":name" }
 func folderColorAAD(id string) string    { return "folder:" + id + ":color" }
+func tagAAD(id, field string) string     { return "tag:" + id + ":" + field }
 func messageAAD(id, field string) string { return "message:" + id + ":" + field }
 func emlAAD(id string) []byte            { return []byte("eml:" + id) }
 
@@ -95,16 +105,47 @@ func localFolderColor(ctx context.Context, mb *store.Mailbox, v *vault.Vault, fo
 	return v.OpenString(f.Color, folderColorAAD(folderID))
 }
 
-// folderColor : RGB si la couleur est personnalisée, sinon l'index de la
+func folderColor(f carbonio.Folder) string { return colorString(f.Color, f.RGB) }
+
+// colorString : rgb si la couleur est personnalisée, sinon l'index n de la
 // palette, "" sans couleur.
-func folderColor(f carbonio.Folder) string {
+func colorString(n int, rgb string) string {
 	switch {
-	case f.RGB != "":
-		return f.RGB
-	case f.Color > 0:
-		return strconv.Itoa(f.Color)
+	case rgb != "":
+		return rgb
+	case n > 0:
+		return strconv.Itoa(n)
 	}
 	return ""
+}
+
+func sealTag(v *vault.Vault, t carbonio.Tag) store.Tag {
+	return store.Tag{
+		ID: t.ID, Name: v.SealString(t.Name, tagAAD(t.ID, "name")),
+		Color:  v.SealString(colorString(t.Color, t.RGB), tagAAD(t.ID, "color")),
+		Unread: t.Unread, Count: t.Count,
+	}
+}
+
+// LoadTags lit et déchiffre les tags de la base locale.
+func LoadTags(ctx context.Context, mb *store.Mailbox, v *vault.Vault) ([]Tag, error) {
+	rows, err := mb.ListTags(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Tag, 0, len(rows))
+	for _, t := range rows {
+		name, err := v.OpenString(t.Name, tagAAD(t.ID, "name"))
+		if err != nil {
+			return nil, fmt.Errorf("tag %s: %w", t.ID, err)
+		}
+		color, err := v.OpenString(t.Color, tagAAD(t.ID, "color"))
+		if err != nil {
+			return nil, fmt.Errorf("tag %s: %w", t.ID, err)
+		}
+		out = append(out, Tag{ID: t.ID, Name: name, Color: color, Unread: t.Unread, Count: t.Count})
+	}
+	return out, nil
 }
 
 func sealMessage(v *vault.Vault, m carbonio.Message) (store.Message, error) {

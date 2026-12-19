@@ -32,6 +32,8 @@ type homeScreen struct {
 	actions     *messageActions
 	folders     folderTree
 	headers     []appsync.Header
+	tags        []appsync.Tag // triés par nom (sortTags)
+	tagList     *widget.List
 	folderID    string            // dossier affiché
 	syncing     string            // dossier en cours de synchronisation (indicateur dans l'arbre)
 	reader      fyne.CanvasObject // lecture d'un message (colonne de droite)
@@ -100,12 +102,14 @@ func (c *controller) buildHome() *homeScreen {
 		container.NewStack(h.reader, h.info.root))
 	right.Offset = 0.42
 	// Colonne des dossiers : le compte dans un bloc à part (pas un nœud de
-	// l'arbre), puis l'arbre des dossiers.
-	account := newAccountHeader(h.sess.Account.Email, func(pos fyne.Position) {
+	// l'arbre), l'arbre des dossiers, puis la section des tags.
+	account := newSectionHeader(theme.AccountIcon(), h.sess.Account.Email, func(pos fyne.Position) {
 		menu := fyne.NewMenu("", fyne.NewMenuItem("Ajouter un dossier…", func() { h.askSubfolder(userRootID) }))
 		widget.ShowPopUpMenuAtPosition(menu, c.win.Canvas(), pos)
 	})
-	folders := container.NewBorder(container.NewVBox(account, widget.NewSeparator()), nil, nil, nil, h.tree)
+	tree := container.NewVSplit(h.tree, h.newTagSection())
+	tree.Offset = 0.72
+	folders := container.NewBorder(container.NewVBox(account, widget.NewSeparator()), nil, nil, nil, tree)
 	split := container.NewHSplit(folders, right)
 	split.Offset = 0.18
 
@@ -300,9 +304,10 @@ func (h *homeScreen) showStatus(st appsync.Status) {
 	}
 }
 
-// reload relit les dossiers puis les messages du dossier affiché.
+// reload relit les dossiers et les tags, puis les messages du dossier affiché.
 func (h *homeScreen) reload() {
 	sess := h.sess
+	h.reloadTags()
 	background(30*time.Second, sess.Folders, func(folders []appsync.Folder, err error) {
 		if h.c.sess != sess {
 			return
@@ -337,6 +342,19 @@ func (h *homeScreen) reload() {
 		} else {
 			h.showHeaders(nil)
 		}
+	})
+}
+
+// reloadTags relit les tags depuis la base.
+func (h *homeScreen) reloadTags() {
+	sess := h.sess
+	background(10*time.Second, sess.Tags, func(tags []appsync.Tag, err error) {
+		if h.c.sess != sess || err != nil {
+			return // erreur de déchiffrement : déjà signalée par la lecture des dossiers
+		}
+		sortTags(tags)
+		h.tags = tags
+		h.tagList.Refresh()
 	})
 }
 

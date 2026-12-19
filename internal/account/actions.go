@@ -74,7 +74,7 @@ func (s *Session) apply(ctx context.Context, op string, ids []string, target str
 // actions sur les messages) : "#RRGGBB", index "1"…"9" de la palette de
 // Carbonio, ou "" pour aucune couleur.
 func (s *Session) SetFolderColor(ctx context.Context, folderID, color string) error {
-	if !validFolderColor(color) {
+	if !validColor(color) {
 		return fmt.Errorf("%w : couleur de dossier", ErrInvalidInput)
 	}
 	ok, err := appsync.QueueFolderColor(ctx, s.Mailbox, s.Vault, folderID, color, time.Now())
@@ -89,7 +89,7 @@ func (s *Session) SetFolderColor(ctx context.Context, folderID, color string) er
 	return nil
 }
 
-func validFolderColor(c string) bool {
+func validColor(c string) bool {
 	if hex, ok := strings.CutPrefix(c, "#"); ok {
 		_, err := strconv.ParseUint(hex, 16, 32)
 		return len(hex) == 6 && err == nil
@@ -134,5 +134,38 @@ func (s *Session) CreateFolder(ctx context.Context, parentID, name string) (stri
 	}
 	s.log().Info("dossier créé", "folder", id, "parent", parentID)
 	s.SyncNow() // compteurs et i4ms du nouveau dossier
+	return id, nil
+}
+
+// MaxTagName : longueur maximale d'un nom de tag (limite Carbonio).
+const MaxTagName = 128
+
+// CreateTag crée un tag de couleur color ("#RRGGBB", "1"…"9" ou "").
+// En ligne seulement, comme CreateFolder. Renvoie son ID.
+func (s *Session) CreateTag(ctx context.Context, name, color string) (string, error) {
+	name = strings.TrimSpace(name)
+	switch {
+	case name == "":
+		return "", fmt.Errorf("%w : nom de tag vide", ErrInvalidInput)
+	case utf8.RuneCountInString(name) > MaxTagName:
+		return "", fmt.Errorf("%w : nom de tag trop long (%d caractères au plus)", ErrInvalidInput, MaxTagName)
+	case !validColor(color):
+		return "", fmt.Errorf("%w : couleur de tag", ErrInvalidInput)
+	}
+	s.mu.Lock()
+	engine := s.engine
+	s.mu.Unlock()
+	if engine == nil {
+		return "", ErrNeedsServer
+	}
+	id, err := engine.CreateTag(ctx, name, color)
+	if err != nil {
+		s.log().Warn("création de tag échouée", applog.Err(err))
+		if errors.Is(err, carbonio.ErrUnreachable) {
+			return "", fmt.Errorf("%w: %w", ErrNeedsServer, err)
+		}
+		return "", err
+	}
+	s.log().Info("tag créé", "tag", id)
 	return id, nil
 }

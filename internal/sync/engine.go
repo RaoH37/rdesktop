@@ -5,6 +5,7 @@
 // outbox.go). Puis, sans SyncRequest (option ActiveSync payante), la lecture
 // se déroule ainsi :
 //  1. GetFolderRequest : la liste des dossiers remplace la liste locale ;
+//     GetTagRequest, de même pour les tags ;
 //  2. pour chaque dossier dont i4ms a changé (ou dont le nombre de messages
 //     diffère) : SearchRequest `inid:"X" modseq:>N` (parcours complet la
 //     première fois) → en-têtes ajoutés ou modifiés, y compris les messages
@@ -57,6 +58,8 @@ type Remote interface {
 	MsgAction(ctx context.Context, op string, ids []string, folderID string) error
 	SetFolderColor(ctx context.Context, id, color string) error
 	CreateFolder(ctx context.Context, parentID, name string) (carbonio.Folder, error)
+	Tags(ctx context.Context) ([]carbonio.Tag, error)
+	CreateTag(ctx context.Context, name, color string) (carbonio.Tag, error)
 }
 
 // Connector fournit un Remote authentifié. renew vaut true quand le token
@@ -148,6 +151,9 @@ func (e *Engine) syncHeaders(ctx context.Context, res *Result) error {
 	}
 	e.removeBodies(removed)
 	res.Deleted += len(removed)
+	if err := e.syncTags(ctx); err != nil {
+		return err
+	}
 	e.changed() // les dossiers s'affichent sans attendre les en-têtes
 	defer e.changed()
 
@@ -200,6 +206,22 @@ func (e *Engine) syncHeaders(ctx context.Context, res *Result) error {
 	}
 	// Tous les dossiers à jour l'étaient à cet instant (dernière synchronisation).
 	return e.Mailbox.MarkFoldersChecked(ctx, e.now().UnixMilli())
+}
+
+// syncTags remplace la liste locale des tags par celle du serveur.
+func (e *Engine) syncTags(ctx context.Context) error {
+	var remote []carbonio.Tag
+	if err := e.do(ctx, func(r Remote) (err error) {
+		remote, err = r.Tags(ctx)
+		return err
+	}); err != nil {
+		return fmt.Errorf("liste des tags: %w", err)
+	}
+	sealed := make([]store.Tag, len(remote))
+	for i, t := range remote {
+		sealed[i] = sealTag(e.Vault, t)
+	}
+	return e.Mailbox.ReplaceTags(ctx, sealed)
 }
 
 // reconcile aligne la liste des messages d'un dossier sur celle du serveur
@@ -467,6 +489,22 @@ func (e *Engine) CreateFolder(ctx context.Context, parentID, name string) (strin
 		return "", err
 	}
 	return f.ID, nil
+}
+
+// CreateTag crée un tag sur le serveur (connexion nécessaire, comme
+// CreateFolder), puis l'enregistre tout de suite dans la base. Renvoie son ID.
+func (e *Engine) CreateTag(ctx context.Context, name, color string) (string, error) {
+	var t carbonio.Tag
+	if err := e.do(ctx, func(r Remote) (err error) {
+		t, err = r.CreateTag(ctx, name, color)
+		return err
+	}); err != nil {
+		return "", err
+	}
+	if err := e.Mailbox.UpsertTag(ctx, sealTag(e.Vault, t)); err != nil {
+		return "", err
+	}
+	return t.ID, nil
 }
 
 func (e *Engine) pageSize() int {

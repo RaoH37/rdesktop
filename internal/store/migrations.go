@@ -143,6 +143,20 @@ ALTER TABLE folders ADD COLUMN color BLOB;`,
 -- trouvé à jour avec le serveur. 0 : jamais.
 ALTER TABLE folders ADD COLUMN synced_at INTEGER NOT NULL DEFAULT 0;`,
 	},
+	{
+		version: 6,
+		name:    "tags",
+		sql: `
+-- Tags de la boîte. name et color sont chiffrés (voir sync.sealTag) ;
+-- unread et count : nombres de messages non lus et de messages du tag.
+CREATE TABLE tags (
+	id     TEXT PRIMARY KEY,
+	name   BLOB NOT NULL,
+	color  BLOB NOT NULL,
+	unread INTEGER NOT NULL DEFAULT 0,
+	count  INTEGER NOT NULL DEFAULT 0
+);`,
+	},
 }
 
 // migrate applique dans l'ordre les migrations pas encore enregistrées dans

@@ -159,6 +159,11 @@ func (s *Session) Folders(ctx context.Context) ([]appsync.Folder, error) {
 	return appsync.LoadFolders(ctx, s.Mailbox, s.Vault)
 }
 
+// Tags lit les tags depuis la base locale.
+func (s *Session) Tags(ctx context.Context) ([]appsync.Tag, error) {
+	return appsync.LoadTags(ctx, s.Mailbox, s.Vault)
+}
+
 // PendingActions : nombre d'actions locales pas encore envoyées au serveur
 // (perdues si le compte est supprimé).
 func (s *Session) PendingActions(ctx context.Context) (int, error) {

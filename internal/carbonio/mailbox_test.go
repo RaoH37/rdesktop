@@ -294,3 +294,54 @@ func TestCreateFolder(t *testing.T) {
 		t.Fatalf("doublon : %v", err)
 	}
 }
+
+func TestTags(t *testing.T) {
+	ms, srv := newMailServer(t)
+	ms.soap["GetTagRequest"] = "gettag.json"
+	tags, err := testMailbox(srv).Tags(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Tag{
+		{ID: "64", Name: "Important", Color: 5, Unread: 2, Count: 7},
+		{ID: "65", Name: "Perso", RGB: "#3366CC", Count: 1},
+	}
+	if !slices.Equal(tags, want) {
+		t.Fatalf("tags = %+v", tags)
+	}
+}
+
+func TestCreateTag(t *testing.T) {
+	ms, srv := newMailServer(t)
+	mb := testMailbox(srv)
+	ctx := context.Background()
+
+	ms.soap["CreateTagRequest"] = "createtag.json"
+	tag, err := mb.CreateTag(ctx, "Factures", "#3366CC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tag.ID != "66" || tag.Name != "Factures" || tag.RGB != "#3366CC" {
+		t.Fatalf("tag = %+v", tag)
+	}
+	req, _ := ms.last["tag"].(map[string]any)
+	if req["name"] != "Factures" || req["rgb"] != "#3366CC" || req["color"] != nil {
+		t.Fatalf("requête = %v", ms.last)
+	}
+
+	if _, err := mb.CreateTag(ctx, "Factures", "4"); err != nil {
+		t.Fatal(err)
+	}
+	if req, _ := ms.last["tag"].(map[string]any); req["color"] != float64(4) || req["rgb"] != nil {
+		t.Fatalf("requête = %v", ms.last)
+	}
+	if _, err := mb.CreateTag(ctx, "Factures", "12"); err == nil {
+		t.Fatal("couleur incorrecte acceptée")
+	}
+
+	ms.soap["CreateTagRequest"] = "fault_already_exists.json"
+	ms.status = 500
+	if _, err := mb.CreateTag(ctx, "Factures", ""); !errors.Is(err, ErrAlreadyExists) {
+		t.Fatalf("doublon : %v", err)
+	}
+}

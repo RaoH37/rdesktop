@@ -72,6 +72,17 @@ func (f fakeRemote) CreateFolder(_ context.Context, parentID, name string) (carb
 	return carbonio.Folder{ID: "900", ParentID: parentID, Name: name, View: "message"}, nil
 }
 
+func (f fakeRemote) Tags(context.Context) ([]carbonio.Tag, error) {
+	return []carbonio.Tag{{ID: "64", Name: "Important", Color: 5}}, nil
+}
+
+func (f fakeRemote) CreateTag(_ context.Context, name, color string) (carbonio.Tag, error) {
+	if f.actions != nil {
+		*f.actions = append(*f.actions, "tag "+name+" "+color)
+	}
+	return carbonio.Tag{ID: "901", Name: name, RGB: color}, nil
+}
+
 func (f fakeRemote) SetFolderColor(_ context.Context, id, color string) error {
 	if f.actions != nil {
 		*f.actions = append(*f.actions, "color "+id+" "+color)
@@ -402,5 +413,43 @@ func TestSessionCreateFolder(t *testing.T) {
 	folders, _ := sess.Folders(ctx)
 	if !slices.ContainsFunc(folders, func(f appsync.Folder) bool { return f.ID == "900" && f.Name == "Factures" }) {
 		t.Fatalf("dossier absent : %+v", folders)
+	}
+}
+
+func TestSessionTags(t *testing.T) {
+	s, _ := newService(t)
+	var actions []string
+	var gen atomic.Int32
+	s.Remote = func(_ string, _ carbonio.Token, _ *slog.Logger) appsync.Remote {
+		return fakeRemote{gen: int(gen.Load()), server: &gen, actions: &actions}
+	}
+	sess := create(t, s, alice)
+	ctx := context.Background()
+
+	if _, err := sess.CreateTag(ctx, "Factures", ""); !errors.Is(err, ErrNeedsServer) {
+		t.Fatalf("sans moteur : %v", err)
+	}
+	statuses := make(chan appsync.Status, 10)
+	sess.StartSync(func(st appsync.Status) { statuses <- st }, nil, nil)
+	waitStatus(t, statuses)
+
+	tags, err := sess.Tags(ctx)
+	if err != nil || len(tags) != 1 || tags[0].Name != "Important" || tags[0].Color != "5" {
+		t.Fatalf("tags = %+v, %v", tags, err)
+	}
+	for _, bad := range []struct{ name, color string }{
+		{"", ""}, {"  ", ""}, {strings.Repeat("x", MaxTagName+1), ""}, {"Factures", "12"}, {"Factures", "#12"},
+	} {
+		if _, err := sess.CreateTag(ctx, bad.name, bad.color); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("%q %q : %v", bad.name, bad.color, err)
+		}
+	}
+	id, err := sess.CreateTag(ctx, "  Factures ", "#3366CC")
+	if err != nil || id != "901" || !slices.Contains(actions, "tag Factures #3366CC") {
+		t.Fatalf("création : %q %v %q", id, err, actions)
+	}
+	tags, _ = sess.Tags(ctx)
+	if !slices.ContainsFunc(tags, func(x appsync.Tag) bool { return x.ID == "901" && x.Color == "#3366CC" }) {
+		t.Fatalf("tag absent : %+v", tags)
 	}
 }

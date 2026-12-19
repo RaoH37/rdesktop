@@ -6,6 +6,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/theme"
 
 	appsync "github.com/RaoH37/rdesktop/internal/sync"
 )
@@ -59,12 +60,12 @@ func TestFolderInfoShow(t *testing.T) {
 	}
 }
 
-// Bloc du compte : adresse affichée, clic droit transmis avec sa position.
-func TestAccountHeader(t *testing.T) {
+// Bloc de titre (compte, Tags) : texte affiché, clic droit transmis avec sa position.
+func TestSectionHeader(t *testing.T) {
 	test.NewTempApp(t)
 	var got fyne.Position
 	menus := 0
-	a := newAccountHeader("alice@example.test", func(pos fyne.Position) { menus++; got = pos })
+	a := newSectionHeader(theme.AccountIcon(), "alice@example.test", func(pos fyne.Position) { menus++; got = pos })
 	if a.name.Text != "alice@example.test" {
 		t.Fatalf("adresse = %q", a.name.Text)
 	}

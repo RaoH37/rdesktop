@@ -235,18 +235,15 @@ func (m *Mailbox) CreateFolder(ctx context.Context, parentID, name string) (Fold
 // op=color) : "#RRGGBB" (personnalisée), index "1"…"9" de la palette, ou ""
 // pour aucune couleur.
 func (m *Mailbox) SetFolderColor(ctx context.Context, id, color string) error {
+	n, rgb, err := colorFields(color)
+	if err != nil {
+		return err
+	}
 	action := zimbraMail.NewFolderActionSelector(zimbraMail.ItemOperationColor, id)
-	switch {
-	case strings.HasPrefix(color, "#"):
-		action = action.WithRGB(color)
-	case color == "":
-		action = action.WithColor(0)
-	default:
-		n, err := strconv.Atoi(color)
-		if err != nil || n < 1 || n > 9 {
-			return fmt.Errorf("couleur de dossier incorrecte")
-		}
-		action = action.WithColor(int8(n))
+	if rgb != "" {
+		action = action.WithRGB(rgb)
+	} else {
+		action = action.WithColor(n)
 	}
 	resp, err := m.zm.WithContext(ctx).FolderActionRequest(action)
 	if err != nil {
@@ -256,6 +253,66 @@ func (m *Mailbox) SetFolderColor(ctx context.Context, id, color string) error {
 		return fmt.Errorf("%w: dossier absent", ErrNotFound)
 	}
 	return nil
+}
+
+// colorFields traduit une couleur de l'appli ("#RRGGBB", "1"…"9" ou "")
+// en champs Zimbra : rgb si elle est personnalisée, sinon l'index color.
+func colorFields(color string) (n int8, rgb string, err error) {
+	switch {
+	case strings.HasPrefix(color, "#"):
+		return 0, color, nil
+	case color == "":
+		return 0, "", nil
+	}
+	i, err := strconv.Atoi(color)
+	if err != nil || i < 1 || i > 9 {
+		return 0, "", fmt.Errorf("couleur incorrecte")
+	}
+	return int8(i), "", nil
+}
+
+// Tag est un tag de la boîte.
+type Tag struct {
+	ID     string
+	Name   string
+	Color  int    // index de la palette, 0 : aucune
+	RGB    string // "#RRGGBB" si la couleur est personnalisée
+	Unread int
+	Count  int
+}
+
+// Tags renvoie les tags de la boîte (GetTagRequest).
+func (m *Mailbox) Tags(ctx context.Context) ([]Tag, error) {
+	resp, err := m.zm.WithContext(ctx).GetTagRequest()
+	if err != nil {
+		return nil, mapMailError(ctx, err)
+	}
+	out := make([]Tag, 0, len(resp.Content.Tags))
+	for _, t := range resp.Content.Tags {
+		out = append(out, Tag{ID: t.ID, Name: t.Name, Color: t.Color, RGB: t.RGB,
+			Unread: t.Unread, Count: t.Count})
+	}
+	return out, nil
+}
+
+// CreateTag crée un tag name de couleur color ("#RRGGBB", "1"…"9" ou "")
+// et renvoie le tag créé (ID attribué par le serveur).
+func (m *Mailbox) CreateTag(ctx context.Context, name, color string) (Tag, error) {
+	n, rgb, err := colorFields(color)
+	if err != nil {
+		return Tag{}, err
+	}
+	resp, err := m.zm.WithContext(ctx).CreateTagRequest(name, func(r *zimbraMail.CreateTagRequest) {
+		r.Content.Tag.Color, r.Content.Tag.RGB = n, rgb
+	})
+	if err != nil {
+		return Tag{}, mapMailError(ctx, err)
+	}
+	if len(resp.Content.Tag) == 0 || resp.Content.Tag[0].ID == "" {
+		return Tag{}, fmt.Errorf("%w: réponse sans tag", ErrServer)
+	}
+	t := resp.Content.Tag[0]
+	return Tag{ID: t.ID, Name: t.Name, Color: t.Color, RGB: t.RGB}, nil
 }
 
 // InFolderQuery : messages du dossier id (sous-dossiers exclus).

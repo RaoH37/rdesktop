@@ -31,6 +31,7 @@ type fakeServer struct {
 	nextID   int
 	folders  map[string]*carbonio.Folder
 	messages map[string]*carbonio.Message
+	tags     map[string]*carbonio.Tag
 
 	calls       map[string]int
 	expireNext  bool // le prochain appel répond ErrAuthExpired
@@ -41,7 +42,8 @@ type fakeServer struct {
 
 func newFakeServer() *fakeServer {
 	s := &fakeServer{nextID: 1000, folders: map[string]*carbonio.Folder{},
-		messages: map[string]*carbonio.Message{}, calls: map[string]int{}}
+		messages: map[string]*carbonio.Message{}, tags: map[string]*carbonio.Tag{},
+		calls: map[string]int{}}
 	s.addFolder("2", "1", "Inbox")
 	s.addFolder("5", "1", "Sent")
 	return s
@@ -211,6 +213,37 @@ func (s *fakeServer) CreateFolder(ctx context.Context, parentID, name string) (c
 	id := strconv.Itoa(s.nextID)
 	s.addFolder(id, parentID, name)
 	return *s.folders[id], nil
+}
+
+func (s *fakeServer) Tags(ctx context.Context) ([]carbonio.Tag, error) {
+	if err := s.check("Tags"); err != nil {
+		return nil, err
+	}
+	var out []carbonio.Tag
+	for _, t := range s.tags {
+		out = append(out, *t)
+	}
+	return out, nil
+}
+
+func (s *fakeServer) CreateTag(ctx context.Context, name, color string) (carbonio.Tag, error) {
+	if err := s.check("CreateTag"); err != nil {
+		return carbonio.Tag{}, err
+	}
+	for _, t := range s.tags {
+		if strings.EqualFold(t.Name, name) {
+			return carbonio.Tag{}, fmt.Errorf("%w: doublon", carbonio.ErrAlreadyExists)
+		}
+	}
+	s.nextID++
+	t := &carbonio.Tag{ID: strconv.Itoa(s.nextID), Name: name}
+	if strings.HasPrefix(color, "#") {
+		t.RGB = color
+	} else {
+		t.Color, _ = strconv.Atoi(color)
+	}
+	s.tags[t.ID] = t
+	return *t, nil
 }
 
 func (s *fakeServer) SetFolderColor(ctx context.Context, id, color string) error {
@@ -758,5 +791,64 @@ func TestCreateFolder(t *testing.T) {
 	fs2, _ := LoadFolders(ctx, f.engine.Mailbox, f.engine.Vault)
 	if len(fs2) != len(fs) {
 		t.Fatal("dossier créé localement sans le serveur")
+	}
+}
+
+// Tags : la liste locale suit celle du serveur (ajout, changement, suppression),
+// noms et couleurs chiffrés ; un tag créé est en base tout de suite.
+func TestTags(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.srv.tags["64"] = &carbonio.Tag{ID: "64", Name: "Important", Color: 5, Unread: 1, Count: 2}
+	f.srv.tags["65"] = &carbonio.Tag{ID: "65", Name: "Perso", RGB: "#00AA00"}
+	f.run(t)
+
+	load := func() map[string]Tag {
+		t.Helper()
+		tags, err := LoadTags(ctx, f.engine.Mailbox, f.engine.Vault)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]Tag{}
+		for _, x := range tags {
+			out[x.ID] = x
+		}
+		return out
+	}
+	got := load()
+	if len(got) != 2 || got["64"] != (Tag{ID: "64", Name: "Important", Color: "5", Unread: 1, Count: 2}) ||
+		got["65"].Color != "#00AA00" {
+		t.Fatalf("tags = %+v", got)
+	}
+	rows, _ := f.engine.Mailbox.ListTags(ctx)
+	for _, r := range rows {
+		if bytes.Contains(r.Name, []byte("Perso")) || bytes.Contains(r.Color, []byte("00AA00")) {
+			t.Fatal("tag stocké en clair")
+		}
+	}
+
+	delete(f.srv.tags, "65")
+	f.srv.tags["64"].Name = "Urgent"
+	f.run(t)
+	if got := load(); len(got) != 1 || got["64"].Name != "Urgent" {
+		t.Fatalf("tags = %+v", got)
+	}
+
+	id, err := f.engine.CreateTag(ctx, "Factures", "#3366CC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := load(); got[id].Name != "Factures" || got[id].Color != "#3366CC" {
+		t.Fatalf("tag créé absent : %+v", got)
+	}
+	if _, err := f.engine.CreateTag(ctx, "factures", ""); !errors.Is(err, carbonio.ErrAlreadyExists) {
+		t.Fatalf("doublon : %v", err)
+	}
+	f.srv.unreachable = true
+	if _, err := f.engine.CreateTag(ctx, "Hors ligne", ""); !errors.Is(err, carbonio.ErrUnreachable) {
+		t.Fatalf("hors ligne : %v", err)
+	}
+	if got := load(); len(got) != 2 {
+		t.Fatalf("tag créé localement sans le serveur : %+v", got)
 	}
 }
