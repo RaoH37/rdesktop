@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -69,7 +70,15 @@ func newMessageReader(c *controller) *messageReader {
 	return r
 }
 
-func (r *messageReader) clear() {
+func (r *messageReader) clear() { r.showHint("Sélectionnez un message.") }
+
+// showMany : plusieurs messages sélectionnés (aucun n'est affiché).
+func (r *messageReader) showMany(n int) {
+	r.showHint(fmt.Sprintf("%d messages sélectionnés.", n))
+}
+
+func (r *messageReader) showHint(text string) {
+	r.hint.SetText(text)
 	r.id = ""
 	r.meta.Hide()
 	r.text.SetText("")

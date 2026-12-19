@@ -7,11 +7,11 @@ import (
 	appsync "github.com/RaoH37/rdesktop/internal/sync"
 )
 
-func TestCanDropMessage(t *testing.T) {
+func TestCanDropMessages(t *testing.T) {
 	tree := newFolderTree([]appsync.Folder{{ID: "2", ParentID: "1"}, {ID: "300", ParentID: "2"}, {ID: "3", ParentID: "1"}})
-	m := appsync.Header{ID: "101", FolderID: "2"}
+	ms := []appsync.Header{{ID: "101", FolderID: "2"}, {ID: "102", FolderID: "2"}}
 	for id, want := range map[string]bool{"300": true, "3": true, "2": false, "999": false, "": false} {
-		if got := canDropMessage(m, id, tree); got != want {
+		if got := canDropMessages(ms, id, tree); got != want {
 			t.Errorf("dossier %q : %v, attendu %v", id, got, want)
 		}
 	}

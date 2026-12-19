@@ -105,9 +105,11 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
    - ajoute une entrée dans `sync_queue` (outbox) ;
    les deux dans une transaction (`store.QueueMessageAction`), puis `Session.SyncNow`.
    Faits : lu/non lu (aussi à l'ouverture), suivi, déplacer, corbeille, suppression définitive
-   (`Session.MarkRead`, `SetFlagged`, `Move`, `Trash`, `DeletePermanently`), un message à la fois dans l'UI.
-   Déplacer : bouton « Déplacer… » ou glisser-déposer d'une ligne de la liste sur un dossier de l'arbre
-   (`message_drag.go` ; vers la corbeille : `Trash`).
+   (`Session.MarkRead`, `SetFlagged`, `Move`, `Trash`, `DeletePermanently`), sur les messages sélectionnés.
+   Sélection multiple (Ctrl/Cmd+clic, Maj+clic) tenue par `msgSelection` (`internal/ui/selection.go`),
+   pas par `widget.List` (sélection simple) : les lignes reçoivent les clics et lisent les touches
+   (`desktop.Driver.CurrentKeyModifiers`). Déplacer : bouton « Déplacer… » ou glisser-déposer sur un dossier
+   de l'arbre (`message_drag.go` ; une ligne sélectionnée emporte la sélection ; vers la corbeille : `Trash`).
    Tant qu'un message a une action `pending`/`sending`, la lecture ne le recrée, ne le modifie ni ne le supprime.
    Couleur d'un dossier (`Session.SetFolderColor`, vue du dossier ouverte par double-clic) : même principe
    (`store.QueueFolderColor`, entité `folder`, une seule action en attente par dossier) ; la couleur n'est pas
@@ -143,7 +145,7 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
      - token refusé (`carbonio.ErrAuthExpired`) : reconnexion avec le mot de passe en mémoire, un seul nouvel essai ;
        mot de passe refusé : plus aucune tentative avant `UpdatePassword` (ne pas bloquer le compte).
    - **à faire** : envoi de mails et brouillons (`SendMsgRequest`, `SaveDraftRequest`, pièces jointes par `UploadFile`) ;
-     sélection multiple (et glisser-déposer de plusieurs messages) ; temps réel par session SOAP + `NoOpRequest` `wait`,
+     temps réel par session SOAP + `NoOpRequest` `wait`,
      la passe ci-dessus restant le rattrapage ; dossiers partagés (points de montage).
    - `Engine.FetchBody` (téléchargement à la demande) peut tourner pendant une passe : l'accès au
      `Remote` est protégé (`remoteMu`, génération pour ne se reconnecter qu'une fois).

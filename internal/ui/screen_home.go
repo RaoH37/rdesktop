@@ -10,6 +10,7 @@ import (
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
@@ -46,7 +47,7 @@ type homeScreen struct {
 	reader      fyne.CanvasObject // lecture d'un message (colonne de droite)
 	info        *folderInfo       // vue d'un dossier (double-clic), à la place de reader
 	selectNext  string            // dossier à sélectionner dès qu'il apparaît (tout juste créé)
-	selected    string            // message sélectionné
+	sel         msgSelection      // messages sélectionnés (clic, Ctrl+clic, Maj+clic)
 	loadGen     int               // ignore les chargements dépassés
 	asking      bool              // dialogue de nouveau mot de passe ouvert
 	// keepIndex ≥ 0 : après une action, position à resélectionner si le
@@ -82,29 +83,19 @@ func (c *controller) buildHome() *homeScreen {
 
 	h.list = widget.NewList(
 		func() int { return len(h.headers) },
-		func() fyne.CanvasObject { return newMessageRow(h.dragMessage, h.endMessageDrag) },
+		func() fyne.CanvasObject { return newMessageRow(h.tapMessage, h.dragMessage, h.endMessageDrag) },
 		func(i widget.ListItemID, o fyne.CanvasObject) {
 			m := h.headers[i]
-			o.(*messageRow).set(m, time.Now(), messageTagColor(m.Tags, h.tagColors), m.ID == h.selected)
+			o.(*messageRow).set(m, time.Now(), messageTagColor(m.Tags, h.tagColors), h.sel.has(m.ID))
 		},
 	)
+	// La sélection est tenue par h.sel (sélection multiple, que widget.List
+	// n'a pas) : les clics arrivent sur les lignes (tapMessage). La liste ne
+	// sélectionne plus que depuis le clavier (Espace) : clic simple.
 	h.list.OnSelected = func(i widget.ListItemID) {
-		if i >= len(h.headers) {
-			return
-		}
-		m := h.headers[i]
-		h.showReader()
-		opened := m.ID != h.selected // et non simple décalage après rechargement
-		h.selected = m.ID
-		if opened {
-			h.list.Refresh() // contour de sélection des lignes taguées
-		}
-		h.actions.update(&m)
-		h.preview.open(h.sess, m)
-		if opened && m.Unread() { // lu à l'ouverture
-			h.actions.run(func(ctx context.Context, s *account.Session, ids []string) error {
-				return s.MarkRead(ctx, ids, true)
-			})
+		h.list.Unselect(i)
+		if i < len(h.headers) {
+			h.clickMessage(h.headers[i].ID, false, false)
 		}
 	}
 	h.empty = widget.NewLabelWithStyle("Synchronisation en cours…", fyne.TextAlignCenter, fyne.TextStyle{Italic: true})
@@ -415,8 +406,8 @@ func (h *homeScreen) openFolder(id widget.TreeNodeID) {
 	if id == h.folderID {
 		return
 	}
-	h.folderID, h.selected, h.keepIndex = id, "", -1
-	h.list.UnselectAll()
+	h.folderID, h.keepIndex = id, -1
+	h.sel.only("")
 	h.preview.clear()
 	h.actions.update(nil)
 	h.loadHeaders()
@@ -451,24 +442,76 @@ func (h *homeScreen) showHeaders(hs []appsync.Header) {
 		h.empty.SetText("Aucun message")
 		h.empty.Show()
 	}
-	h.list.Refresh()
 	keep := h.keepIndex
 	h.keepIndex = -1
-	// Garde la sélection si le message est toujours là (ses drapeaux ont pu
+	// Garde la sélection des messages toujours là (leurs drapeaux ont pu
 	// changer : boutons mis à jour).
-	if i := h.indexOf(h.selected); i >= 0 {
-		h.actions.update(&hs[i])
-		h.list.Select(i)
-		return
+	h.sel.prune(h.order())
+	if h.sel.len() == 0 && keep >= 0 && len(hs) > 0 {
+		// Messages déplacés ou supprimés par l'utilisateur : on passe au suivant.
+		h.sel.only(hs[min(keep, len(hs)-1)].ID)
 	}
-	h.selected = ""
-	h.list.UnselectAll()
-	h.preview.clear()
-	h.actions.update(nil)
-	// Message déplacé ou supprimé par l'utilisateur : on passe au suivant.
-	if keep >= 0 && len(hs) > 0 {
-		h.list.Select(min(keep, len(hs)-1))
+	h.selectionChanged()
+}
+
+// order : ID des messages affichés, dans l'ordre de la liste.
+func (h *homeScreen) order() []string {
+	ids := make([]string, len(h.headers))
+	for i, m := range h.headers {
+		ids[i] = m.ID
 	}
+	return ids
+}
+
+// tapMessage : clic sur une ligne de message ; Ctrl (Cmd sur macOS) et Maj
+// sont lus sur le pilote au moment du clic.
+func (h *homeScreen) tapMessage(m appsync.Header) {
+	var mods fyne.KeyModifier
+	if d, ok := fyne.CurrentApp().Driver().(desktop.Driver); ok {
+		mods = d.CurrentKeyModifiers()
+	}
+	h.clickMessage(m.ID, mods&(fyne.KeyModifierControl|fyne.KeyModifierSuper) != 0, mods&fyne.KeyModifierShift != 0)
+}
+
+// clickMessage applique un clic (voir msgSelection.click) puis met l'écran à jour.
+func (h *homeScreen) clickMessage(id string, toggle, extend bool) {
+	h.sel.click(h.order(), id, toggle, extend)
+	h.showReader()
+	h.selectionChanged()
+}
+
+// selectionChanged met à jour la liste, la barre d'actions et le lecteur :
+// un message sélectionné s'ouvre (et passe en lu), plusieurs s'annoncent
+// seulement, les actions s'appliquent alors à tous.
+func (h *homeScreen) selectionChanged() {
+	h.list.Refresh()
+	m := h.current()
+	h.actions.update(m)
+	switch {
+	case m == nil:
+		h.preview.clear()
+	case h.sel.len() > 1:
+		h.preview.showMany(h.sel.len())
+	default:
+		opened := m.ID != h.preview.id // et non simple rechargement de la liste
+		h.preview.open(h.sess, *m)
+		if opened && m.Unread() { // lu à l'ouverture
+			h.runOn([]appsync.Header{*m}, func(ctx context.Context, s *account.Session, ids []string) error {
+				return s.MarkRead(ctx, ids, true)
+			})
+		}
+	}
+}
+
+// selectedHeaders : messages sélectionnés, dans l'ordre de la liste.
+func (h *homeScreen) selectedHeaders() []appsync.Header {
+	var out []appsync.Header
+	for _, m := range h.headers {
+		if h.sel.has(m.ID) {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // indexOf renvoie la position du message id dans la liste, -1 s'il n'y est pas.
@@ -484,9 +527,10 @@ func (h *homeScreen) indexOf(id string) int {
 	return -1
 }
 
-// current renvoie le message sélectionné, nil s'il n'y en a pas.
+// current renvoie le dernier message cliqué parmi la sélection, nil s'il
+// n'y en a pas.
 func (h *homeScreen) current() *appsync.Header {
-	if i := h.indexOf(h.selected); i >= 0 {
+	if i := h.indexOf(h.sel.current); i >= 0 {
 		m := h.headers[i]
 		return &m
 	}
@@ -497,19 +541,20 @@ func (h *homeScreen) current() *appsync.Header {
 // puis objet). Gras et pastille pour les non lus.
 type messageRow struct {
 	widget.BaseWidget
-	msg                 appsync.Header // message affiché (glisser-déposer)
+	msg                 appsync.Header // message affiché (clic, glisser-déposer)
+	onTap               func(m appsync.Header)
 	onDrag              func(m appsync.Header, ev *fyne.DragEvent)
 	onDragEnd           func()
-	bg                  *canvas.Rectangle // couleur du premier tag du message
+	bg                  *canvas.Rectangle // sélection, couleur du premier tag du message
 	from, subject, date *widget.Label
 	icons               [statusCount]*widget.Icon // états, à gauche de la date
 	iconBox, top        *fyne.Container
 }
 
-func newMessageRow(onDrag func(appsync.Header, *fyne.DragEvent), onDragEnd func()) *messageRow {
+func newMessageRow(onTap func(appsync.Header), onDrag func(appsync.Header, *fyne.DragEvent), onDragEnd func()) *messageRow {
 	// Date du modèle au plus large format : List dimensionne les lignes
 	// d'après le modèle.
-	r := &messageRow{onDrag: onDrag, onDragEnd: onDragEnd, bg: canvas.NewRectangle(color.Transparent),
+	r := &messageRow{onTap: onTap, onDrag: onDrag, onDragEnd: onDragEnd, bg: canvas.NewRectangle(color.Transparent),
 		from: widget.NewLabel(""), subject: widget.NewLabel(""), date: widget.NewLabel("00/00/0000")}
 	r.bg.CornerRadius = theme.InputRadiusSize()
 	r.from.Truncation = fyne.TextTruncateEllipsis
@@ -531,9 +576,13 @@ func (r *messageRow) CreateRenderer() fyne.WidgetRenderer {
 	return widget.NewSimpleRenderer(container.NewStack(r.bg, container.NewVBox(r.top, r.subject)))
 }
 
-// set affiche le message h ; tagColor : couleur de son premier tag ("" :
-// aucune). Le fond coloré cache le surlignage de sélection de la liste :
-// une ligne taguée sélectionnée est entourée de la couleur d'accent.
+// Tapped : clic sur la ligne (sélection ; reçu à la place de la liste).
+func (r *messageRow) Tapped(*fyne.PointEvent) {
+	if r.onTap != nil && r.msg.ID != "" {
+		r.onTap(r.msg)
+	}
+}
+
 // Dragged, DragEnd : glisser la ligne vers un dossier (message_drag.go).
 func (r *messageRow) Dragged(ev *fyne.DragEvent) {
 	if r.onDrag == nil || r.msg.ID == "" {
@@ -555,12 +604,18 @@ func (r *messageRow) DragEnd() {
 	}
 }
 
+// set affiche le message h ; tagColor : couleur de son premier tag ("" :
+// aucune) ; selected : dans la sélection (fond de sélection, ou contour de la
+// couleur d'accent si la ligne a déjà le fond de son tag).
 func (r *messageRow) set(h appsync.Header, now time.Time, tagColor string, selected bool) {
 	r.msg = h
 	bg := tagBackground(tagColor)
 	var stroke color.Color = color.Transparent
-	if selected && tagColor != "" {
+	switch {
+	case selected && tagColor != "": // le fond du tag reste : contour
 		stroke = theme.Color(theme.ColorNamePrimary)
+	case selected:
+		bg = theme.Color(theme.ColorNameSelection)
 	}
 	if bg != r.bg.FillColor || stroke != r.bg.StrokeColor {
 		r.bg.FillColor, r.bg.StrokeColor, r.bg.StrokeWidth = bg, stroke, 2

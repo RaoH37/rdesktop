@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -93,7 +94,11 @@ func (a *messageActions) askMove() {
 	}
 	sel := widget.NewSelect(labels, nil)
 	sel.PlaceHolder = "Choisir un dossier"
-	dialog.ShowCustomConfirm("Déplacer le message", "Déplacer", "Annuler", sel, func(ok bool) {
+	title := "Déplacer le message"
+	if n := a.h.sel.len(); n > 1 {
+		title = fmt.Sprintf("Déplacer %d messages", n)
+	}
+	dialog.ShowCustomConfirm(title, "Déplacer", "Annuler", sel, func(ok bool) {
 		i := sel.SelectedIndex()
 		if !ok || i < 0 {
 			return
@@ -116,8 +121,12 @@ func (a *messageActions) delete() {
 		a.run(func(ctx context.Context, s *account.Session, ids []string) error { return s.Trash(ctx, ids) })
 		return
 	}
+	what := "Ce message sera supprimé"
+	if n := a.h.sel.len(); n > 1 {
+		what = fmt.Sprintf("Ces %d messages seront supprimés", n)
+	}
 	dialog.ShowConfirm("Supprimer définitivement",
-		"Ce message sera supprimé définitivement, sur le serveur aussi.\nContinuer ?",
+		what+" définitivement, sur le serveur aussi.\nContinuer ?",
 		func(ok bool) {
 			if ok {
 				a.run(func(ctx context.Context, s *account.Session, ids []string) error {
@@ -127,22 +136,25 @@ func (a *messageActions) delete() {
 		}, a.h.c.win)
 }
 
-// run applique une action au message sélectionné, en tâche de fond (écriture
-// en base), puis relit l'écran.
+// run applique une action aux messages sélectionnés.
 func (a *messageActions) run(action func(context.Context, *account.Session, []string) error) {
-	if m := a.h.current(); m != nil {
-		a.h.runOn(*m, action)
-	}
+	a.h.runOn(a.h.selectedHeaders(), action)
 }
 
-// runOn applique une action au message m (sélectionné ou non : glisser-déposer),
-// en tâche de fond (écriture en base), puis relit l'écran.
-func (h *homeScreen) runOn(m appsync.Header, action func(context.Context, *account.Session, []string) error) {
-	sess, ids := h.sess, []string{m.ID}
-	if m.ID == h.selected {
-		h.keepIndex = h.list.Length() // repère pour resélectionner si le message quitte la liste
-		if i := h.indexOf(m.ID); i >= 0 {
-			h.keepIndex = i
+// runOn applique une action aux messages ms (sélectionnés ou non :
+// glisser-déposer), en tâche de fond (écriture en base), puis relit l'écran.
+func (h *homeScreen) runOn(ms []appsync.Header, action func(context.Context, *account.Session, []string) error) {
+	if len(ms) == 0 {
+		return
+	}
+	sess := h.sess
+	ids := make([]string, len(ms))
+	for i, m := range ms {
+		ids[i] = m.ID
+		// Repère pour resélectionner si la sélection quitte la liste : la
+		// position du premier message sélectionné concerné.
+		if h.keepIndex < 0 && h.sel.has(m.ID) {
+			h.keepIndex = h.indexOf(m.ID)
 		}
 	}
 	background(10*time.Second,
