@@ -14,6 +14,8 @@ import (
 
 	"github.com/RaoH37/gosoap/v2/zimbraConnector"
 	"github.com/RaoH37/gosoap/v2/zmailbox"
+
+	"github.com/RaoH37/rdesktop/internal/applog"
 )
 
 var (
@@ -24,7 +26,48 @@ var (
 	// ErrNoToken : authentification sans token en retour. Cas attendu d'un
 	// compte protégé par 2FA, pas encore géré.
 	ErrNoToken = errors.New("le serveur n'a pas renvoyé de token (2FA activée ? non gérée pour l'instant)")
+	// ErrServer : le serveur a répondu par une faute SOAP (voir FaultCode).
+	ErrServer = errors.New("erreur Carbonio")
 )
+
+// ServerError est une faute SOAP renvoyée par le serveur.
+// errors.Is(err, ErrServer) est vrai.
+type ServerError struct {
+	Code string // ex. "mail.NO_SUCH_FOLDER"
+	Err  error  // erreur d'origine (peut être nil)
+}
+
+func (e *ServerError) Error() string {
+	if e.Err == nil {
+		return ErrServer.Error() + " " + e.Code
+	}
+	return ErrServer.Error() + " " + e.Code + ": " + e.Err.Error()
+}
+
+func (e *ServerError) Unwrap() []error { return []error{ErrServer, e.Err} }
+
+// LogKind : catégorie pour le journal (le code seul, jamais le message de la
+// faute, qui peut citer une adresse).
+func (e *ServerError) LogKind() string { return "server:" + e.Code }
+
+func init() {
+	applog.RegisterKind(ErrBadCredentials, "bad_credentials")
+	applog.RegisterKind(ErrUnreachable, "unreachable")
+	applog.RegisterKind(ErrNoToken, "no_token")
+	applog.RegisterKind(ErrServer, "server")
+	applog.RegisterKind(ErrAuthExpired, "auth_expired")
+	applog.RegisterKind(ErrNotFound, "not_found")
+}
+
+// FaultCode renvoie le code de la faute SOAP contenue dans err, "" s'il n'y
+// en a pas.
+func FaultCode(err error) string {
+	var se *ServerError
+	if errors.As(err, &se) {
+		return se.Code
+	}
+	return zimbraConnector.FaultCode(err)
+}
 
 // Codes de faute Zimbra utilisés.
 const faultAuthFailed = "account.AUTH_FAILED"
@@ -50,7 +93,7 @@ func (c *Client) Login(ctx context.Context, soapURL, email, password string) (To
 	opts := []zmailbox.ZMailboxOption{
 		zmailbox.WithAccountByName(email),
 		zmailbox.WithPassword(password),
-		zmailbox.WithUserAgent("monapp"),
+		zmailbox.WithUserAgent("rdesktop"),
 		zmailbox.WithTimeout(timeout),
 	}
 	if c.HTTP != nil {
@@ -82,6 +125,6 @@ func mapError(ctx context.Context, err error) error {
 		// Pas une faute SOAP : réseau, TLS, HTTP 404 sur une mauvaise URL…
 		return fmt.Errorf("%w: %w", ErrUnreachable, err)
 	default:
-		return fmt.Errorf("erreur Carbonio %s: %w", code, err)
+		return &ServerError{Code: code, Err: err}
 	}
 }

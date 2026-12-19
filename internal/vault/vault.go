@@ -90,7 +90,7 @@ func Unlock(password string, env Envelope) (*Vault, error) {
 	if err != nil {
 		return nil, err
 	}
-	dek, err := open(kek, env.WrappedKey, []byte("monapp/dek"))
+	dek, err := open(kek, env.WrappedKey, []byte("rdesktop/dek"))
 	if err != nil {
 		return nil, ErrWrongPassword
 	}
@@ -111,7 +111,7 @@ func (v *Vault) Wrap(password string, iterations int) (Envelope, error) {
 	if err != nil {
 		return Envelope{}, err
 	}
-	wrapped, err := seal(kek, v.dek, []byte("monapp/dek"))
+	wrapped, err := seal(kek, v.dek, []byte("rdesktop/dek"))
 	if err != nil {
 		return Envelope{}, err
 	}

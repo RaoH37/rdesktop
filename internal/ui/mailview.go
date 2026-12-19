@@ -156,18 +156,59 @@ func syncStatusText(st appsync.Status, errText string) string {
 	if !st.LastSync.IsZero() {
 		last = " (dernière synchro à " + st.LastSync.Format("15:04") + ")"
 	}
+	pending := ""
+	if n := st.Result.Pending; n > 0 {
+		pending = fmt.Sprintf(" — %d modification(s) en attente d'envoi", n)
+	}
 	switch {
 	case st.Running:
 		return "⟳ Synchronisation…"
 	case st.Err != nil:
-		return "○ Hors ligne : " + errText + last
+		return "○ Hors ligne : " + errText + last + pending
 	default:
-		s := "● À jour à " + st.LastSync.Format("15:04")
+		s := "● À jour à " + st.LastSync.Format("15:04") + pending
 		if n := st.Result.BodyErrors; n > 0 {
 			s += fmt.Sprintf(" — %d contenu(s) non téléchargé(s), nouvel essai plus tard", n)
 		}
 		return s
 	}
+}
+
+// rejectedText : message après des actions refusées par le serveur.
+func rejectedText(n int) string {
+	if n == 1 {
+		return "Le serveur a refusé une modification (message ou dossier introuvable, droits…).\n" +
+			"Elle a été annulée : l'état du serveur est rétabli."
+	}
+	return fmt.Sprintf("Le serveur a refusé %d modifications (message ou dossier introuvable, droits…).\n"+
+		"Elles ont été annulées : l'état du serveur est rétabli.", n)
+}
+
+// folderChoice est un dossier proposé comme destination d'un déplacement.
+type folderChoice struct {
+	ID    string
+	Label string // nom indenté selon la profondeur
+}
+
+// moveTargets : dossiers où déplacer un message de exclude, dans l'ordre de
+// l'arborescence affichée.
+func moveTargets(t folderTree, exclude string) []folderChoice {
+	var out []folderChoice
+	var walk func(parent string, depth int)
+	walk = func(parent string, depth int) {
+		for _, id := range t.children[parent] {
+			if id != exclude {
+				name := t.byID[id].Name
+				if s, ok := systemFolders[id]; ok {
+					name = s.name
+				}
+				out = append(out, folderChoice{ID: id, Label: strings.Repeat("    ", depth) + name})
+			}
+			walk(id, depth+1)
+		}
+	}
+	walk("", 0)
+	return out
 }
 
 // readerNotice : avertissements sur l'affichage d'un message, "" s'il n'y en a pas.

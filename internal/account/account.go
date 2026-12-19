@@ -18,6 +18,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/mail"
 	"net/url"
 	"os"
@@ -26,6 +27,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/RaoH37/rdesktop/internal/applog"
 	"github.com/RaoH37/rdesktop/internal/carbonio"
 	"github.com/RaoH37/rdesktop/internal/store"
 	"github.com/RaoH37/rdesktop/internal/vault"
@@ -66,6 +68,8 @@ type Service struct {
 	// Remote : accès à la boîte du serveur pour la synchronisation ;
 	// nil = pas de synchronisation.
 	Remote RemoteFactory
+	// Log : journal (métadonnées seulement, voir internal/applog) ; nil = aucun.
+	Log *slog.Logger
 }
 
 // Open ouvre (ou crée) app.db dans root.
@@ -147,6 +151,7 @@ func (s *Service) Create(ctx context.Context, in NewAccount) (_ *Session, err er
 
 	token, err := s.auth.Login(ctx, in.SOAPURL, in.Email, in.Password)
 	if err != nil {
+		s.log().Warn("création de compte : identifiants non vérifiés", applog.Err(err))
 		return nil, err
 	}
 
@@ -163,6 +168,7 @@ func (s *Service) Create(ctx context.Context, in NewAccount) (_ *Session, err er
 	}
 	defer func() {
 		if err != nil { // nettoyage en cas d'échec
+			s.log().Error("création de compte annulée", applog.Err(err))
 			os.RemoveAll(accDir)
 			os.RemoveAll(mailDir)
 		}
@@ -199,6 +205,7 @@ func (s *Service) Create(ctx context.Context, in NewAccount) (_ *Session, err er
 
 	sess := &Session{Account: acc, Vault: v, Mailbox: mb, svc: s, password: in.Password}
 	sess.setOnline(token)
+	sess.log().Info("compte créé", "custom_mail_dir", in.MailRoot != "", "body_days", in.BodyDays)
 	return sess, nil
 }
 
@@ -211,6 +218,7 @@ func (s *Service) Unlock(ctx context.Context, id, password string) (*Session, er
 	}
 	v, err := vault.Unlock(password, envelopeOf(acc))
 	if err != nil {
+		s.log().Info("déverrouillage refusé", "account", id, applog.Err(err))
 		return nil, err
 	}
 	mb, err := store.OpenMailbox(filepath.Join(s.accountDir(id), "account.db"))
@@ -223,6 +231,7 @@ func (s *Service) Unlock(ctx context.Context, id, password string) (*Session, er
 		return nil, err
 	}
 	acc.LastUsedAt = now
+	s.log().Info("compte déverrouillé", "account", id)
 	return &Session{Account: acc, Vault: v, Mailbox: mb, svc: s, password: password}, nil
 }
 
@@ -238,6 +247,7 @@ func (s *Service) Rekey(ctx context.Context, id, oldPassword, newPassword string
 	}
 	token, err := s.auth.Login(ctx, acc.SOAPURL, acc.Email, newPassword)
 	if err != nil {
+		s.log().Warn("nouveau mot de passe refusé", "account", id, applog.Err(err))
 		return nil, err
 	}
 	sess, err := s.Unlock(ctx, id, oldPassword)
@@ -245,10 +255,12 @@ func (s *Service) Rekey(ctx context.Context, id, oldPassword, newPassword string
 		return nil, err
 	}
 	if err := sess.rewrap(ctx, newPassword); err != nil {
+		sess.log().Error("re-protection du compte échouée", applog.Err(err))
 		sess.Close()
 		return nil, err
 	}
 	sess.setOnline(token)
+	sess.log().Info("compte re-protégé par le nouveau mot de passe")
 	return sess, nil
 }
 
@@ -270,7 +282,13 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 			errs = append(errs, os.RemoveAll(dir))
 		}
 	}
-	return errors.Join(errs...)
+	err = errors.Join(errs...)
+	if err != nil {
+		s.log().Error("compte supprimé, fichiers restants", "account", id, applog.Err(err))
+	} else {
+		s.log().Info("compte supprimé", "account", id)
+	}
+	return err
 }
 
 func (s *Service) accountDir(id string) string {

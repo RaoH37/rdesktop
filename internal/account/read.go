@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
+	"github.com/RaoH37/rdesktop/internal/applog"
 	"github.com/RaoH37/rdesktop/internal/carbonio"
 	"github.com/RaoH37/rdesktop/internal/message"
 	appsync "github.com/RaoH37/rdesktop/internal/sync"
@@ -61,7 +63,15 @@ func (s *Session) openBody(ctx context.Context, id string) (io.ReadCloser, error
 	if engine == nil {
 		return nil, ErrBodyUnavailable
 	}
-	if err := engine.FetchBody(ctx, id); err != nil {
+	start := time.Now()
+	err = engine.FetchBody(ctx, id)
+	attrs := []any{"msg_id", id, "ms", time.Since(start).Milliseconds()}
+	if err != nil {
+		s.log().Warn("téléchargement à la demande échoué", append(attrs, applog.Err(err))...)
+	} else {
+		s.log().Info("contenu téléchargé à la demande", attrs...)
+	}
+	if err != nil {
 		if errors.Is(err, carbonio.ErrUnreachable) {
 			return nil, fmt.Errorf("%w: %w", ErrBodyUnavailable, err)
 		}

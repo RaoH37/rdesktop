@@ -75,6 +75,28 @@ func TestSyncStatusText(t *testing.T) {
 	if !strings.HasPrefix(got, "○ Hors ligne : Serveur injoignable.") || !strings.Contains(got, "14:32") {
 		t.Fatalf("%q", got)
 	}
+	st := appsync.Status{LastSync: last, Err: errors.New("x"), Result: appsync.Result{Pending: 2}}
+	if got := syncStatusText(st, "Serveur injoignable."); !strings.HasSuffix(got, "— 2 modification(s) en attente d'envoi") {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestMoveTargets(t *testing.T) {
+	tree := newFolderTree([]appsync.Folder{
+		{ID: "2", ParentID: "1", Name: "Inbox"},
+		{ID: "3", ParentID: "1", Name: "Trash"},
+		{ID: "257", ParentID: "2", Name: "Projets"},
+		{ID: "258", ParentID: "257", Name: "Archives"},
+		{ID: "300", ParentID: "1", Name: "Factures"},
+	})
+	var got []string
+	for _, c := range moveTargets(tree, "257") {
+		got = append(got, c.ID+"="+c.Label)
+	}
+	want := []string{"2=Réception", "258=        Archives", "3=Corbeille", "300=Factures"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("cibles = %q", got)
+	}
 }
 
 func TestReaderTexts(t *testing.T) {

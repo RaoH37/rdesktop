@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/RaoH37/gosoap/v2/zimbraConnector"
@@ -25,6 +26,7 @@ const (
 	faultAuthExpired  = "service.AUTH_EXPIRED"
 	faultAuthRequired = "service.AUTH_REQUIRED"
 	faultNoSuchMsg    = "mail.NO_SUCH_MSG"
+	faultNoSuchItem   = "mail.NO_SUCH_ITEM"
 )
 
 // MaxPageSize : le serveur plafonne limit à 1000 résultats par page.
@@ -87,7 +89,7 @@ func (c *Client) Mailbox(soapURL string, token Token) *Mailbox {
 	}
 	opts := []zmailbox.ZMailboxOption{
 		zmailbox.WithToken(token.Raw),
-		zmailbox.WithUserAgent("monapp"),
+		zmailbox.WithUserAgent("rdesktop"),
 		zmailbox.WithTimeout(timeout),
 	}
 	if c.HTTP != nil {
@@ -166,6 +168,40 @@ func (m *Mailbox) Content(ctx context.Context, id string) (io.ReadCloser, error)
 	return r, nil
 }
 
+// Opérations acceptées par MsgAction (MsgActionRequest, jamais
+// ConvActionRequest).
+var msgOps = map[string]zimbraMail.ItemOperation{
+	"read":   zimbraMail.ItemOperationRead,
+	"!read":  zimbraMail.ItemOperationRead.Not(),
+	"flag":   zimbraMail.ItemOperationFlag,
+	"!flag":  zimbraMail.ItemOperationFlag.Not(),
+	"move":   zimbraMail.ItemOperationMove,
+	"trash":  zimbraMail.ItemOperationTrash,
+	"delete": zimbraMail.ItemOperationDelete,
+}
+
+// MsgAction applique op ("read", "!read", "flag", "!flag", "move", "trash",
+// "delete") aux messages ids. folderID est le dossier cible de "move".
+func (m *Mailbox) MsgAction(ctx context.Context, op string, ids []string, folderID string) error {
+	zop, ok := msgOps[op]
+	if !ok {
+		return fmt.Errorf("opération %q non prise en charge", op)
+	}
+	action := zimbraMail.NewActionSelector(zop, ids...)
+	if zop == zimbraMail.ItemOperationMove {
+		action = action.WithFolder(folderID)
+	}
+	resp, err := m.zm.WithContext(ctx).MsgActionRequest(action)
+	if err != nil {
+		return mapMailError(ctx, err)
+	}
+	// Le serveur peut répondre sans faute en listant les ID introuvables.
+	if nei := resp.Content.Action.NonExistentIDs; nei != "" {
+		return fmt.Errorf("%w: %d message(s) absent(s)", ErrNotFound, len(strings.Split(nei, ",")))
+	}
+	return nil
+}
+
 // InFolderQuery : messages du dossier id (sous-dossiers exclus).
 func InFolderQuery(id string) string { return zimbraMail.InFolderQuery(id) }
 
@@ -211,7 +247,7 @@ func mapMailError(ctx context.Context, err error) error {
 	switch zimbraConnector.FaultCode(err) {
 	case faultAuthExpired, faultAuthRequired:
 		return fmt.Errorf("%w: %w", ErrAuthExpired, err)
-	case faultNoSuchMsg:
+	case faultNoSuchMsg, faultNoSuchItem:
 		return fmt.Errorf("%w: %w", ErrNotFound, err)
 	}
 	return mapError(ctx, err)

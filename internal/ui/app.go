@@ -23,7 +23,7 @@ import (
 	"github.com/RaoH37/rdesktop/internal/carbonio"
 )
 
-const appID = "com.example.monapp"
+const appID = "io.github.raoh37.rdesktop"
 
 // controller fait le lien entre les écrans et garde la session ouverte.
 type controller struct {
@@ -40,7 +40,7 @@ func Run(svc *account.Service) {
 	th := newAppTheme()
 	a.Settings().SetTheme(th)
 
-	c := &controller{app: a, th: th, svc: svc, win: a.NewWindow("monapp")}
+	c := &controller{app: a, th: th, svc: svc, win: a.NewWindow("rdesktop")}
 	c.win.Resize(fyne.NewSize(900, 640))
 	c.win.SetMainMenu(fyne.NewMainMenu(
 		fyne.NewMenu("Fichier",

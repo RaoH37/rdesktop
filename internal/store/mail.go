@@ -122,8 +122,11 @@ func (m *Mailbox) SetFolderSynced(ctx context.Context, id string, modseq int) er
 	return err
 }
 
-// UpsertMessages insère ou met à jour des en-têtes. body_rev est conservé :
-// le contenu stocké reste valable tant que la révision ne change pas.
+// UpsertMessages insère ou met à jour des en-têtes venus du serveur. body_rev
+// est conservé : le contenu stocké reste valable tant que la révision ne
+// change pas. Un message qui a une action locale pas encore confirmée par le
+// serveur (sync_queue) n'est ni recréé ni modifié : l'action locale prime
+// jusqu'à son envoi.
 func (m *Mailbox) UpsertMessages(ctx context.Context, msgs []Message) error {
 	if len(msgs) == 0 {
 		return nil
@@ -135,7 +138,8 @@ func (m *Mailbox) UpsertMessages(ctx context.Context, msgs []Message) error {
 	defer tx.Rollback()
 	stmt, err := tx.PrepareContext(ctx, `
 INSERT INTO messages(id, folder_id, date, size, flags, tags, modseq, rev, subject, sender, recipients, fragment)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+WHERE NOT `+pendingGuard+`
 ON CONFLICT(id) DO UPDATE SET
 	folder_id = excluded.folder_id, date = excluded.date, size = excluded.size,
 	flags = excluded.flags, tags = excluded.tags, modseq = excluded.modseq, rev = excluded.rev,
@@ -147,7 +151,7 @@ ON CONFLICT(id) DO UPDATE SET
 	defer stmt.Close()
 	for _, x := range msgs {
 		if _, err := stmt.ExecContext(ctx, x.ID, x.FolderID, x.Date, x.Size, x.Flags, x.Tags,
-			x.ModSeq, x.Rev, x.Subject, x.Sender, x.Recipients, x.Fragment); err != nil {
+			x.ModSeq, x.Rev, x.Subject, x.Sender, x.Recipients, x.Fragment, x.ID); err != nil {
 			return err
 		}
 	}
@@ -166,22 +170,29 @@ func (m *Mailbox) CountMessages(ctx context.Context, folderID string) (int, erro
 	return n, err
 }
 
-// DeleteMessages supprime des messages.
-func (m *Mailbox) DeleteMessages(ctx context.Context, ids []string) error {
+// DeleteMessages supprime des messages absents du serveur, sauf ceux qui ont
+// une action locale pas encore envoyée (ex. déplacé localement vers un
+// dossier où le serveur ne l'a pas encore). Renvoie les ID supprimés.
+func (m *Mailbox) DeleteMessages(ctx context.Context, ids []string) ([]string, error) {
 	if len(ids) == 0 {
-		return nil
+		return nil, nil
 	}
 	tx, err := m.sql.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback()
+	var deleted []string
 	for _, id := range ids {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE id = ?`, id); err != nil {
-			return err
+		res, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE id = ? AND NOT `+pendingGuard, id, id)
+		if err != nil {
+			return nil, err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			deleted = append(deleted, id)
 		}
 	}
-	return tx.Commit()
+	return deleted, tx.Commit()
 }
 
 const messageColumns = `id, folder_id, date, size, flags, tags, modseq, rev,

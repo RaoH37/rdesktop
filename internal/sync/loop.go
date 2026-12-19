@@ -23,6 +23,9 @@ const RetryDelay = time.Minute
 // depuis la goroutine de Loop.
 func (e *Engine) Loop(ctx context.Context, interval time.Duration, wake <-chan struct{}, onStatus func(Status)) {
 	e.CleanTemp()
+	// Actions interrompues par un arrêt de l'appli : à renvoyer. En cas
+	// d'échec, elles le seront au prochain lancement.
+	_ = e.Mailbox.ResetSending(ctx)
 	report := func(s Status) {
 		if onStatus != nil {
 			onStatus(s)

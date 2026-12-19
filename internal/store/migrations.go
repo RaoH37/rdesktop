@@ -116,6 +116,18 @@ CREATE TABLE messages (
 CREATE INDEX idx_messages_folder_date ON messages(folder_id, date DESC);
 CREATE INDEX idx_messages_date ON messages(date DESC);`,
 	},
+	{
+		version: 3,
+		name:    "sync_queue_retry",
+		sql: `
+-- File des actions locales à envoyer au serveur (outbox).
+-- attempts : échecs déjà subis ; next_at (ms) : pas d'envoi avant ;
+-- error : cause du dernier échec (code, jamais de donnée personnelle).
+ALTER TABLE sync_queue ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sync_queue ADD COLUMN next_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sync_queue ADD COLUMN error TEXT NOT NULL DEFAULT '';
+CREATE INDEX idx_sync_queue_entity ON sync_queue(entity, entity_id, status);`,
+	},
 }
 
 // migrate applique dans l'ordre les migrations pas encore enregistrées dans

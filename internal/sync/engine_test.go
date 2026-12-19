@@ -34,6 +34,8 @@ type fakeServer struct {
 	calls       map[string]int
 	expireNext  bool // le prochain appel répond ErrAuthExpired
 	unreachable bool
+	actionErr   map[string]error // MsgAction : erreur forcée par message
+	actions     []string         // MsgAction reçues : "op id [dossier]"
 }
 
 func newFakeServer() *fakeServer {
@@ -190,6 +192,47 @@ func (s *fakeServer) Content(ctx context.Context, id string) (io.ReadCloser, err
 		return nil, carbonio.ErrNotFound
 	}
 	return io.NopCloser(strings.NewReader("Subject: " + m.Subject + "\r\n\r\ncorps " + id)), nil
+}
+
+func (s *fakeServer) MsgAction(ctx context.Context, op string, ids []string, folderID string) error {
+	if err := s.check("MsgAction"); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		s.actions = append(s.actions, strings.TrimSpace(op+" "+id+" "+folderID))
+		if err := s.actionErr[id]; err != nil {
+			return err
+		}
+		m, ok := s.messages[id]
+		if !ok {
+			return carbonio.ErrNotFound
+		}
+		switch op {
+		case "read", "!read", "flag", "!flag":
+			c, set := "u", op == "!read"
+			if strings.HasSuffix(op, "flag") {
+				c, set = "f", op == "flag"
+			}
+			flags := strings.ReplaceAll(m.Flags, c, "")
+			if set {
+				flags += c
+			}
+			s.setFlags(id, flags)
+		case "move", "trash":
+			if op == "trash" {
+				folderID = "3"
+			}
+			if s.folders[folderID] == nil {
+				return &carbonio.ServerError{Code: "mail.NO_SUCH_FOLDER"}
+			}
+			s.move(id, folderID)
+		case "delete":
+			s.remove(id)
+		default:
+			return fmt.Errorf("op %q", op)
+		}
+	}
+	return nil
 }
 
 type fixture struct {
@@ -388,7 +431,7 @@ func TestMissingMessageRecovered(t *testing.T) {
 	f.srv.add("2", 2*time.Hour, "b")
 	f.run(t)
 
-	if err := f.engine.Mailbox.DeleteMessages(context.Background(), []string{id}); err != nil {
+	if _, err := f.engine.Mailbox.DeleteMessages(context.Background(), []string{id}); err != nil {
 		t.Fatal(err)
 	}
 	f.run(t)

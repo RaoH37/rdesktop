@@ -182,3 +182,40 @@ func TestAuthExpired(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestMsgAction(t *testing.T) {
+	ms, srv := newMailServer(t)
+	mb := testMailbox(srv)
+	ctx := context.Background()
+
+	ms.soap["MsgActionRequest"] = "msgaction.json"
+	if err := mb.MsgAction(ctx, "move", []string{"512"}, "257"); err != nil {
+		t.Fatal(err)
+	}
+	action, _ := ms.last["action"].(map[string]any)
+	if action["op"] != "move" || action["id"] != "512" || action["l"] != "257" {
+		t.Fatalf("requête = %v", ms.last)
+	}
+	if err := mb.MsgAction(ctx, "!read", []string{"512", "513"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	action, _ = ms.last["action"].(map[string]any)
+	if action["op"] != "!read" || action["id"] != "512,513" || action["l"] != nil {
+		t.Fatalf("requête = %v", ms.last)
+	}
+	if err := mb.MsgAction(ctx, "spam", []string{"512"}, ""); err == nil {
+		t.Fatal("opération inconnue acceptée")
+	}
+
+	ms.soap["MsgActionRequest"] = "msgaction_nei.json"
+	if err := mb.MsgAction(ctx, "read", []string{"999"}, ""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("message absent : %v", err)
+	}
+
+	ms.soap["MsgActionRequest"] = "fault_no_such_folder.json"
+	ms.status = 500
+	err := mb.MsgAction(ctx, "move", []string{"512"}, "999")
+	if !errors.Is(err, ErrServer) || FaultCode(err) != "mail.NO_SUCH_FOLDER" {
+		t.Fatalf("dossier absent : %v", err)
+	}
+}

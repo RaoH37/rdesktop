@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	gosync "sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,8 +20,9 @@ import (
 // fakeRemote : une boîte avec un dossier et un message. Le token est refusé
 // quand la génération du serveur a changé (mot de passe changé).
 type fakeRemote struct {
-	gen    int
-	server *atomic.Int32
+	gen     int
+	server  *atomic.Int32
+	actions *[]string // MsgAction reçues, si non nil
 }
 
 func (f fakeRemote) Folders(context.Context) ([]carbonio.Folder, error) {
@@ -51,6 +54,13 @@ func (f fakeRemote) Content(_ context.Context, id string) (io.ReadCloser, error)
 		return nil, carbonio.ErrNotFound
 	}
 	return io.NopCloser(strings.NewReader(testEML)), nil
+}
+
+func (f fakeRemote) MsgAction(_ context.Context, op string, ids []string, folderID string) error {
+	if f.actions != nil {
+		*f.actions = append(*f.actions, op+" "+strings.Join(ids, ","))
+	}
+	return nil
 }
 
 // waitStatus attend la fin d'une passe.
@@ -170,4 +180,107 @@ func TestOpenMessage(t *testing.T) {
 	if _, err := sess.OpenMessage(ctx, "100"); err == nil {
 		t.Fatal("contenu altéré accepté")
 	}
+}
+
+func TestSessionActions(t *testing.T) {
+	s, _ := newService(t)
+	var gen atomic.Int32
+	var actions []string
+	s.Remote = func(string, carbonio.Token) appsync.Remote {
+		return fakeRemote{server: &gen, actions: &actions}
+	}
+	sess := create(t, s, alice)
+	ctx := context.Background()
+	statuses := make(chan appsync.Status, 10)
+	sess.StartSync(func(st appsync.Status) { statuses <- st }, nil)
+	if st := waitStatus(t, statuses); st.Err != nil {
+		t.Fatal(st.Err)
+	}
+
+	// Effet local immédiat, puis envoi par la passe demandée.
+	if err := sess.MarkRead(ctx, []string{"100"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if hs, _ := sess.Headers(ctx, "2"); len(hs) != 1 || hs[0].Unread() {
+		t.Fatalf("en-têtes = %+v", hs)
+	}
+	if st := waitStatus(t, statuses); st.Err != nil || st.Result.Sent != 1 {
+		t.Fatalf("état = %+v", st)
+	}
+
+	path := filepath.Join(sess.Account.MailDir, "100.eml")
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.DeletePermanently(ctx, []string{"100"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("le .eml du message supprimé reste")
+	}
+	if hs, _ := sess.Headers(ctx, "2"); len(hs) != 0 {
+		t.Fatalf("en-têtes = %+v", hs)
+	}
+	if st := waitStatus(t, statuses); st.Err != nil || st.Result.Sent != 1 {
+		t.Fatalf("état = %+v", st)
+	}
+	if want := []string{"read 100", "delete 100"}; strings.Join(actions, "|") != strings.Join(want, "|") {
+		t.Fatalf("actions = %q", actions)
+	}
+}
+
+// Le journal ne contient ni email, ni objet, ni mot de passe.
+func TestSessionLogHasNoPersonalData(t *testing.T) {
+	s, _ := newService(t)
+	var buf syncBuffer
+	s.Log = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	var gen atomic.Int32
+	s.Remote = func(string, carbonio.Token) appsync.Remote { return fakeRemote{server: &gen} }
+	create(t, s, alice).Close()
+	ctx := context.Background()
+	accs, _ := s.List(ctx)
+	if _, err := s.Unlock(ctx, accs[0].ID, "mauvais-mot-de-passe"); err == nil {
+		t.Fatal("mauvais mot de passe accepté")
+	}
+	sess, err := s.Unlock(ctx, accs[0].ID, "pw1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	statuses := make(chan appsync.Status, 10)
+	sess.StartSync(func(st appsync.Status) { statuses <- st }, nil)
+	waitStatus(t, statuses)
+	os.Remove(filepath.Join(sess.Account.MailDir, "100.eml"))
+	sess.OpenMessage(ctx, "100")
+	sess.Close()
+
+	out := buf.String()
+	for _, secret := range []string{"@", "Bonjour", "mauvais-mot-de-passe", "pw1", "tok-"} {
+		if strings.Contains(out, secret) {
+			t.Fatalf("le journal contient %q :\n%s", secret, out)
+		}
+	}
+	for _, want := range []string{"compte créé", "err=wrong_password", "compte déverrouillé", "connecté",
+		"synchronisation démarrée", "contenu téléchargé à la demande", "synchronisation arrêtée", "account=" + accs[0].ID} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("le journal ne contient pas %q :\n%s", want, out)
+		}
+	}
+}
+
+// syncBuffer : bytes.Buffer utilisable depuis plusieurs goroutines.
+type syncBuffer struct {
+	mu  gosync.Mutex
+	buf strings.Builder
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }

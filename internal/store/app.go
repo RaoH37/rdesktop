@@ -11,7 +11,7 @@ import (
 )
 
 // AppDirName est le nom du dossier de l'appli dans le répertoire de config.
-const AppDirName = "monapp"
+const AppDirName = "rdesktop"
 
 // ErrNotFound : l'élément demandé n'existe pas.
 var ErrNotFound = errors.New("store: introuvable")
@@ -20,8 +20,8 @@ var ErrNotFound = errors.New("store: introuvable")
 var ErrDuplicate = errors.New("store: compte déjà existant")
 
 // DefaultRoot renvoie le dossier racine des données :
-// ~/.config/monapp (Linux), %AppData%\monapp (Windows),
-// ~/Library/Application Support/monapp (macOS).
+// ~/.config/rdesktop (Linux), %AppData%\rdesktop (Windows),
+// ~/Library/Application Support/rdesktop (macOS).
 func DefaultRoot() (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {

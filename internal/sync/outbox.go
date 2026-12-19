@@ -1,0 +1,144 @@
+package sync
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/RaoH37/rdesktop/internal/carbonio"
+	"github.com/RaoH37/rdesktop/internal/store"
+)
+
+// Envoi des actions locales (sync_queue) au serveur, au début de chaque
+// passe : la lecture qui suit voit donc l'état du serveur déjà à jour.
+//
+// Une action par message et par appel MsgActionRequest, dans l'ordre où
+// l'utilisateur les a faites :
+//   - succès : l'action est retirée de la file ;
+//   - serveur injoignable, token refusé, connexion impossible : l'envoi
+//     s'arrête, l'action reste en attente sans compter d'échec, la passe
+//     échoue (et sera refaite après sync.RetryDelay) ;
+//   - faute passagère du serveur (service.FAILURE…) : nouvel essai avec un
+//     délai croissant, les actions suivantes du même message attendent ;
+//     abandon après MaxAttempts ;
+//   - refus définitif (message ou dossier introuvable, droits…) : l'action
+//     passe en erreur et les dossiers concernés seront relus entièrement par
+//     cette même passe, ce qui annule localement l'action (le serveur fait foi).
+//     Result.Rejected permet de prévenir l'utilisateur.
+
+// MaxAttempts : nombre d'échecs passagers avant d'abandonner une action.
+const MaxAttempts = 5
+
+// queueBatch : actions envoyées au plus par passe.
+const queueBatch = 1000
+
+// Fautes passagères : l'action est réessayée plus tard.
+var transientFaults = map[string]bool{
+	"service.FAILURE":                 true,
+	"service.TEMPORARILY_UNAVAILABLE": true,
+	"service.RESOURCE_UNREACHABLE":    true,
+	"mail.TRY_AGAIN":                  true,
+}
+
+func (e *Engine) flushQueue(ctx context.Context, res *Result) error {
+	actions, err := e.Mailbox.PendingActions(ctx, queueBatch)
+	if err != nil {
+		return err
+	}
+	waiting := map[string]bool{} // messages dont une action attend son délai
+	for _, a := range actions {
+		if waiting[a.MessageID] {
+			continue
+		}
+		now := e.now()
+		if a.NextAt > now.UnixMilli() {
+			waiting[a.MessageID] = true
+			continue
+		}
+		if err := e.Mailbox.SetActionSending(ctx, a.ID); err != nil {
+			return err
+		}
+		target := ""
+		if a.Op == store.OpMove {
+			target = a.FolderID
+		}
+		err := e.do(ctx, func(r Remote) error {
+			return r.MsgAction(ctx, a.Op, []string{a.MessageID}, target)
+		})
+		cause, verdict := classify(a, err)
+		switch verdict {
+		case sent:
+			err = e.Mailbox.DeleteAction(ctx, a.ID)
+			res.Sent++
+		case stop:
+			// La base doit être remise en état même si ctx est annulé.
+			if rerr := e.Mailbox.RetryAction(context.WithoutCancel(ctx), a.ID, a.Attempts, a.NextAt, ""); rerr != nil {
+				return rerr
+			}
+			return fmt.Errorf("envoi des modifications: %w", err)
+		case retry:
+			attempts := a.Attempts + 1
+			if attempts < MaxAttempts {
+				e.log().Info("action à réessayer", "op", a.Op, "msg_id", a.MessageID,
+					"fault", cause, "attempts", attempts, "retry_in", backoff(attempts))
+				err = e.Mailbox.RetryAction(ctx, a.ID, attempts, now.Add(backoff(attempts)).UnixMilli(), cause)
+				waiting[a.MessageID] = true
+				break
+			}
+			fallthrough
+		case rejected:
+			e.log().Warn("action refusée, annulée localement", "op", a.Op, "msg_id", a.MessageID,
+				"fault", cause, "attempts", a.Attempts+1)
+			err = e.Mailbox.FailAction(ctx, a.ID, cause, a.From, a.FolderID)
+			res.Rejected++
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type verdict int
+
+const (
+	sent     verdict = iota // appliquée par le serveur
+	stop                    // problème de connexion : arrêter l'envoi
+	retry                   // faute passagère : réessayer plus tard
+	rejected                // refus définitif
+)
+
+// classify décide du sort d'une action d'après l'erreur de l'envoi. cause est
+// enregistrée en base : code de faute uniquement, aucune donnée personnelle.
+func classify(a store.Action, err error) (cause string, v verdict) {
+	var ce *connectError
+	switch {
+	case err == nil:
+		return "", sent
+	case errors.As(err, &ce):
+		return "", stop
+	case errors.Is(err, carbonio.ErrNotFound):
+		if a.Op == store.OpDelete {
+			return "", sent // déjà supprimé : le but est atteint
+		}
+		return "not_found", rejected
+	case errors.Is(err, carbonio.ErrServer):
+		code := carbonio.FaultCode(err)
+		if transientFaults[code] {
+			return code, retry
+		}
+		return code, rejected
+	default:
+		return "", stop
+	}
+}
+
+// backoff : délai avant le n-ième nouvel essai (1, 2, 4… min, au plus 1 h).
+func backoff(attempts int) time.Duration {
+	d := time.Minute << (attempts - 1)
+	if attempts > 7 || d > time.Hour {
+		return time.Hour
+	}
+	return d
+}

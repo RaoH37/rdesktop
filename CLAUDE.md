@@ -9,13 +9,13 @@ Identifiants Go (types, fonctions, variables) en anglais.
 ## Commandes
 
 ```bash
-go run ./cmd/monapp                               # lancer en dev
-go build -ldflags="-s -w" -o monapp ./cmd/monapp  # binaire de release
-go vet ./... && go test ./...                     # doit passer avant tout commit
-gofmt -l .                                        # doit ne rien afficher
+go run ./cmd/rdesktop                                 # lancer en dev
+go build -ldflags="-s -w" -o rdesktop ./cmd/rdesktop  # binaire de release
+go vet ./... && go test ./...                         # doit passer avant tout commit
+gofmt -l .                                            # doit ne rien afficher
 ```
 
-Données locales : `os.UserConfigDir()/monapp/` (`~/.config/monapp/` sous Linux), voir « Multi-comptes ».
+Données locales : `os.UserConfigDir()/rdesktop/` (`~/.config/rdesktop/` sous Linux), voir « Multi-comptes ».
 Paquets Ubuntu pour compiler : `gcc libgl1-mesa-dev libxcursor-dev libxrandr-dev libxinerama-dev libxi-dev libxxf86vm-dev`.
 
 ## Contraintes non négociables
@@ -37,29 +37,32 @@ Paquets Ubuntu pour compiler : `gcc libgl1-mesa-dev libxcursor-dev libxrandr-dev
 ## Architecture
 
 ```
-cmd/monapp/        point d'entrée : ouvre account.Service, lance l'UI
+cmd/rdesktop/      point d'entrée : ouvre account.Service, lance l'UI
 internal/vault/    chiffrement : KDF, DEK, Seal/Open, fichiers chiffrés par blocs
 internal/store/    SQLite : app.db (comptes) et account.db (un par compte) ; seul package qui parle SQL ;
                    stocke des octets déjà chiffrés, ne chiffre rien lui-même
 internal/carbonio/ adaptateur au-dessus de gosoap : seul package qui importe gosoap ;
                    traduit les fautes SOAP en erreurs de l'appli (ErrBadCredentials, ErrUnreachable…)
 internal/account/  orchestration : création, déverrouillage, connexion, changement de mot de passe, suppression
-internal/sync/     moteur de synchronisation (lecture) ; chiffre les en-têtes et les .eml (codec.go),
+internal/sync/     moteur de synchronisation (envoi des actions, puis lecture) ; chiffre les en-têtes et les .eml (codec.go),
                    les relit pour l'UI ; package nommé "sync" : l'importer avec un alias (appsync)
 internal/message/  lecture d'un .eml (MIME, stdlib uniquement) : en-têtes, texte, pièces jointes
 internal/ui/       Fyne uniquement ; ne fait jamais d'appel réseau ni de SQL
+internal/applog/   journal (log/slog) : fichier tournant, catégories d'erreurs, sortie des plantages
 ```
 
 Dépendances : `ui` → `account` → `sync` → `store`, `vault`, `carbonio` (types seulement : le moteur passe par
 l'interface `sync.Remote`, implémentée par `carbonio.Mailbox`), et `account` → `message`.
-`store`, `vault` et `message` ne dépendent de rien d'interne.
+`store`, `vault`, `message` et `applog` ne dépendent de rien d'interne ; `carbonio`, `sync` et `account`
+utilisent `applog` (logger injecté : `Service.Log`, `Engine.Log` ; nil = rien n'est écrit).
 L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
 
 ### Multi-comptes et données sur disque
 
 ```
-<os.UserConfigDir()>/monapp/
+<os.UserConfigDir()>/rdesktop/
   app.db                           comptes : email, URL SOAP, dossier des mails, paramètres KDF, DEK chiffrée
+  rdesktop.log, rdesktop.log.1     journal (5 Mio puis génération suivante) ; crash.log : piles des plantages
   accounts/<id>/account.db         base du compte (préférences, secrets, sync_queue, sync_state…)
   accounts/<id>/mail/              .eml chiffrés (ou <dossier choisi par l'utilisateur>/<id>)
 ```
@@ -95,9 +98,19 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
 1. L'UI affiche les données de SQLite, jamais directement les réponses serveur.
 2. Une action utilisateur (lire, déplacer, marquer, supprimer, envoyer) :
    - modifie immédiatement la base locale (réponse instantanée) ;
-   - ajoute une entrée dans `sync_queue` (outbox).
+   - ajoute une entrée dans `sync_queue` (outbox) ;
+   les deux dans une transaction (`store.QueueMessageAction`), puis `Session.SyncNow`.
+   Faits : lu/non lu (aussi à l'ouverture), suivi, déplacer, corbeille, suppression définitive
+   (`Session.MarkRead`, `SetFlagged`, `Move`, `Trash`, `DeletePermanently`), un message à la fois dans l'UI.
+   Tant qu'un message a une action `pending`/`sending`, la lecture ne le recrée, ne le modifie ni ne le supprime.
 3. Le moteur de sync (`internal/sync`, lancé par `Session.StartSync`, une passe toutes les 5 min,
    1 min après une erreur, ou sur `Session.SyncNow`) :
+   - **fait (écriture)**, au début de chaque passe — détail en tête de `internal/sync/outbox.go` :
+     un `MsgActionRequest` par action, dans l'ordre ; connexion impossible → arrêt, l'action reste `pending` ;
+     faute passagère (`service.FAILURE`…) → nouvel essai (backoff 1, 2, 4… min), abandon après `MaxAttempts` ;
+     refus définitif → `status = error`, `synced_modseq = 0` des dossiers concernés : la lecture qui suit
+     rétablit l'état du serveur, et `Result.Rejected` fait prévenir l'utilisateur. `sending` repasse `pending` au lancement ;
+     `nei` (ID introuvables) dans la réponse = `ErrNotFound` ; une suppression déjà faite compte comme réussie.
    - **fait (lecture)**, sans `SyncRequest` — détail en tête de `internal/sync/engine.go` :
      - `GetFolderRequest` remplace la liste locale des dossiers (table `folders`) ;
      - dossiers dont `i4ms` ≠ `synced_modseq` ou dont le nombre local ≠ `n` :
@@ -108,9 +121,9 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
      - `.eml` des `body_days` derniers jours : REST en flux → fichier temporaire chiffré → renommage ;
      - token refusé (`carbonio.ErrAuthExpired`) : reconnexion avec le mot de passe en mémoire, un seul nouvel essai ;
        mot de passe refusé : plus aucune tentative avant `UpdatePassword` (ne pas bloquer le compte).
-   - **à faire** : vider `sync_queue` vers le serveur (retry, backoff ; `status` = pending / sending / error) ;
-     temps réel par session SOAP + `NoOpRequest` `wait`, la passe ci-dessus restant le rattrapage ;
-     dossiers partagés (points de montage). Marquer comme lu à l'ouverture viendra avec la phase écriture.
+   - **à faire** : envoi de mails et brouillons (`SendMsgRequest`, `SaveDraftRequest`, pièces jointes par `UploadFile`) ;
+     sélection multiple et glisser-déposer vers un dossier ; temps réel par session SOAP + `NoOpRequest` `wait`,
+     la passe ci-dessus restant le rattrapage ; dossiers partagés (points de montage).
    - `Engine.FetchBody` (téléchargement à la demande) peut tourner pendant une passe : l'accès au
      `Remote` est protégé (`remoteMu`, génération pour ne se reconnecter qu'une fois).
    - Ces champs et `modseq:` sont fournis par gosoap v2.4.0, vérifiés par gosoap sur Carbonio CE.
@@ -188,6 +201,13 @@ et la placer dans `testdata/`.
 - Le mot de passe n'est jamais stocké (voir « Chiffrement »).
   Les tokens qu'il faut conserver vont dans la table `secrets` d'account.db, chiffrés par la DEK.
 - Ne jamais logguer : tokens, mots de passe, adresses, sujets, contenus de messages.
+  **Journal** (`internal/applog`) : métadonnées seulement (étapes, durées, compteurs, ID local du compte,
+  ID d'éléments du serveur, codes de faute). Une erreur se journalise **toujours** par `applog.Err(err)`
+  (sa catégorie : `unreachable`, `server:<code>`…), **jamais** par son texte, qui peut citer une adresse
+  (message d'une faute SOAP) ou un chemin. Nouvelle erreur sentinelle → `applog.RegisterKind` dans un `init`.
+  Niveau Info par défaut ; `RDESKTOP_LOG=debug` ajoute les passes sans changement et le détail par dossier.
+  Le mode debug de gosoap (`WithDebugMode`, qui trace les requêtes) reste **désactivé**.
+  Des tests vérifient l'absence de données personnelles (`TestLogHasNoPersonalData`, `TestSessionLogHasNoPersonalData`).
 - TLS vérifié par défaut. Un éventuel « accepter un certificat auto-signé » doit être explicite,
   restreint à un serveur et mémorisé (empreinte).
 - **Affichage des mails HTML** (pas de WebView) : convertir le HTML en contenu Fyne
@@ -253,7 +273,8 @@ et la placer dans `testdata/`.
 - Store : base temporaire (`t.TempDir()`).
 - `carbonio` : fausses réponses SOAP JSON (`internal/carbonio/testdata/`, fictives), servies par `httptest`.
 - Moteur de sync : faux serveur en mémoire (`internal/sync/engine_test.go`) qui tient `i4ms`/`modseq` à jour
-  comme Carbonio ; ajouter un scénario par cas de synchro (déplacement, suppression, pagination…).
+  comme Carbonio et applique `MsgAction` (fautes simulées par `carbonio.ServerError`) ;
+  ajouter un scénario par cas de synchro (déplacement, suppression, pagination…) ; envoi des actions : `outbox_test.go`.
 - UI : logique extraite et testée hors Fyne quand c'est possible
   (`fyne.io/fyne/v2/test` est disponible si nécessaire).
 
@@ -262,5 +283,3 @@ et la placer dans `testdata/`.
 - **2FA** : mécanisme Carbonio de son instance, puis ajout dans gosoap (reporté par l'utilisateur).
 - Version et édition de Carbonio ciblées ; URL d'une instance de test.
 - Périmètre v1 : mail seul, ou aussi contacts et calendrier ?
-- Renommer `cmd/monapp`, l'ID d'app `com.example.monapp` et le dossier de config en `rdesktop`
-  (fait perdre les comptes locaux existants).

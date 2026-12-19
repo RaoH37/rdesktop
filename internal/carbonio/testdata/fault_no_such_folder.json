@@ -1,0 +1,2 @@
+{"Body":{"Fault":{"Code":{"Value":"soap:Sender"},"Reason":{"Text":"no such folder id: 999"},
+ "Detail":{"Error":{"Code":"mail.NO_SUCH_FOLDER","_jsns":"urn:zimbra"}}}}}

@@ -32,7 +32,7 @@ const (
 	chunkSize       = 64 * 1024
 	tagSize         = 16
 	encChunkSize    = chunkSize + tagSize
-	streamKeyInfo   = "monapp/file"
+	streamKeyInfo   = "rdesktop/file"
 	lastChunkMarker = 1
 )
 

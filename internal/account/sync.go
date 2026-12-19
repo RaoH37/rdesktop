@@ -37,8 +37,9 @@ func (s *Session) StartSync(onStatus func(appsync.Status), onChange func()) {
 	}
 	engine := &appsync.Engine{
 		Mailbox: s.Mailbox, Vault: s.Vault, MailDir: s.Account.MailDir,
-		BodyDays: days, Connect: s.remote, OnChange: onChange,
+		BodyDays: days, Connect: s.remote, OnChange: onChange, Log: s.log(),
 	}
+	s.log().Info("synchronisation démarrée", "body_days", days)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	wake := make(chan struct{}, 1)
@@ -72,6 +73,7 @@ func (s *Session) stopSync() {
 	if cancel != nil {
 		cancel()
 		<-done
+		s.log().Info("synchronisation arrêtée")
 	}
 }
 

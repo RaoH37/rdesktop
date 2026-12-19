@@ -118,7 +118,7 @@ func TestMessages(t *testing.T) {
 	if n, _ := m.CountMessages(ctx, "2"); n != 4 {
 		t.Fatalf("nombre = %d", n)
 	}
-	if err := m.DeleteMessages(ctx, []string{"1", "4"}); err != nil {
+	if _, err := m.DeleteMessages(ctx, []string{"1", "4"}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := m.FolderMessageIDs(ctx, "2")

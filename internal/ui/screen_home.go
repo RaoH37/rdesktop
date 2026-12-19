@@ -26,18 +26,22 @@ type homeScreen struct {
 	list     *widget.List
 	empty    *widget.Label
 	preview  *messageReader
+	actions  *messageActions
 	folders  folderTree
 	headers  []appsync.Header
 	folderID string // dossier affiché
 	selected string // message sélectionné
 	loadGen  int    // ignore les chargements dépassés
 	asking   bool   // dialogue de nouveau mot de passe ouvert
+	// keepIndex ≥ 0 : après une action, position à resélectionner si le
+	// message a quitté la liste (déplacé, supprimé).
+	keepIndex int
 }
 
 func (c *controller) showHome() { c.buildHome() }
 
 func (c *controller) buildHome() *homeScreen {
-	h := &homeScreen{c: c, sess: c.sess, folders: newFolderTree(nil)}
+	h := &homeScreen{c: c, sess: c.sess, folders: newFolderTree(nil), keepIndex: -1}
 
 	h.status = widget.NewLabel("")
 	h.status.Truncation = fyne.TextTruncateEllipsis
@@ -70,16 +74,27 @@ func (c *controller) buildHome() *homeScreen {
 		func(i widget.ListItemID, o fyne.CanvasObject) { o.(*messageRow).set(h.headers[i], time.Now()) },
 	)
 	h.list.OnSelected = func(i widget.ListItemID) {
-		if i < len(h.headers) {
-			h.selected = h.headers[i].ID
-			h.preview.open(h.sess, h.headers[i])
+		if i >= len(h.headers) {
+			return
+		}
+		m := h.headers[i]
+		opened := m.ID != h.selected // et non simple décalage après rechargement
+		h.selected = m.ID
+		h.actions.update(&m)
+		h.preview.open(h.sess, m)
+		if opened && m.Unread() { // lu à l'ouverture
+			h.actions.run(func(ctx context.Context, s *account.Session, ids []string) error {
+				return s.MarkRead(ctx, ids, true)
+			})
 		}
 	}
 	h.empty = widget.NewLabelWithStyle("Synchronisation en cours…", fyne.TextAlignCenter, fyne.TextStyle{Italic: true})
 	h.preview = newMessageReader(c)
+	h.actions = newMessageActions(h)
 
 	// Trois colonnes : dossiers, liste, lecteur (qui a besoin de hauteur).
-	right := container.NewHSplit(container.NewStack(h.list, container.NewCenter(h.empty)), h.preview.root)
+	reader := container.NewBorder(container.NewVBox(h.actions.bar, widget.NewSeparator()), nil, nil, nil, h.preview.root)
+	right := container.NewHSplit(container.NewStack(h.list, container.NewCenter(h.empty)), reader)
 	right.Offset = 0.42
 	split := container.NewHSplit(h.tree, right)
 	split.Offset = 0.18
@@ -113,6 +128,9 @@ func (h *homeScreen) showStatus(st appsync.Status) {
 		msg = userMessage(st.Err)
 	}
 	h.status.SetText(syncStatusText(st, msg))
+	if n := st.Result.Rejected; n > 0 && !st.Running {
+		dialog.ShowInformation("Modifications refusées", rejectedText(n), h.c.win)
+	}
 	if errors.Is(st.Err, account.ErrPasswordChanged) && !h.asking {
 		h.asking = true
 		h.c.askNewPassword(h.sess, func() {
@@ -153,9 +171,10 @@ func (h *homeScreen) openFolder(id widget.TreeNodeID) {
 	if id == h.folderID {
 		return
 	}
-	h.folderID, h.selected = id, ""
+	h.folderID, h.selected, h.keepIndex = id, "", -1
 	h.list.UnselectAll()
 	h.preview.clear()
+	h.actions.update(nil)
 	h.loadHeaders()
 }
 
@@ -189,16 +208,45 @@ func (h *homeScreen) showHeaders(hs []appsync.Header) {
 		h.empty.Show()
 	}
 	h.list.Refresh()
-	// Garde la sélection si le message est toujours là.
-	for i, x := range hs {
-		if x.ID == h.selected {
-			h.list.Select(i)
-			return
-		}
+	keep := h.keepIndex
+	h.keepIndex = -1
+	// Garde la sélection si le message est toujours là (ses drapeaux ont pu
+	// changer : boutons mis à jour).
+	if i := h.indexOf(h.selected); i >= 0 {
+		h.actions.update(&hs[i])
+		h.list.Select(i)
+		return
 	}
 	h.selected = ""
 	h.list.UnselectAll()
 	h.preview.clear()
+	h.actions.update(nil)
+	// Message déplacé ou supprimé par l'utilisateur : on passe au suivant.
+	if keep >= 0 && len(hs) > 0 {
+		h.list.Select(min(keep, len(hs)-1))
+	}
+}
+
+// indexOf renvoie la position du message id dans la liste, -1 s'il n'y est pas.
+func (h *homeScreen) indexOf(id string) int {
+	if id == "" {
+		return -1
+	}
+	for i, x := range h.headers {
+		if x.ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// current renvoie le message sélectionné, nil s'il n'y en a pas.
+func (h *homeScreen) current() *appsync.Header {
+	if i := h.indexOf(h.selected); i >= 0 {
+		m := h.headers[i]
+		return &m
+	}
+	return nil
 }
 
 // messageRow : une ligne de la liste des messages (correspondant et date,

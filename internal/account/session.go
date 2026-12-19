@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
+	"github.com/RaoH37/rdesktop/internal/applog"
 	"github.com/RaoH37/rdesktop/internal/carbonio"
 	"github.com/RaoH37/rdesktop/internal/store"
 	appsync "github.com/RaoH37/rdesktop/internal/sync"
@@ -60,6 +62,7 @@ func (s *Session) Connect(ctx context.Context) error {
 
 	token, err := s.svc.auth.Login(ctx, s.Account.SOAPURL, s.Account.Email, pw)
 	if err != nil {
+		s.log().Warn("connexion échouée", applog.Err(err))
 		s.setOffline()
 		if errors.Is(err, carbonio.ErrBadCredentials) {
 			s.mu.Lock()
@@ -70,6 +73,7 @@ func (s *Session) Connect(ctx context.Context) error {
 		return err
 	}
 	s.setOnline(token)
+	s.log().Info("connecté", "token_minutes", int(time.Until(token.ExpiresAt).Minutes()))
 	return nil
 }
 
@@ -78,12 +82,15 @@ func (s *Session) Connect(ctx context.Context) error {
 func (s *Session) UpdatePassword(ctx context.Context, newPassword string) error {
 	token, err := s.svc.auth.Login(ctx, s.Account.SOAPURL, s.Account.Email, newPassword)
 	if err != nil {
+		s.log().Warn("nouveau mot de passe refusé", applog.Err(err))
 		return err
 	}
 	if err := s.rewrap(ctx, newPassword); err != nil {
+		s.log().Error("re-protection du compte échouée", applog.Err(err))
 		return err
 	}
 	s.setOnline(token)
+	s.log().Info("compte re-protégé par le nouveau mot de passe")
 	return nil
 }
 

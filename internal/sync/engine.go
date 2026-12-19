@@ -1,7 +1,9 @@
 // Package sync synchronise la base locale d'un compte avec le serveur
-// Carbonio, en lecture pour l'instant.
+// Carbonio.
 //
-// Sans SyncRequest (option ActiveSync payante), une passe se déroule ainsi :
+// Une passe commence par envoyer les actions locales en attente (voir
+// outbox.go). Puis, sans SyncRequest (option ActiveSync payante), la lecture
+// se déroule ainsi :
 //  1. GetFolderRequest : la liste des dossiers remplace la liste locale ;
 //  2. pour chaque dossier dont i4ms a changé (ou dont le nombre de messages
 //     diffère) : SearchRequest `inid:"X" modseq:>N` (parcours complet la
@@ -23,11 +25,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	stdsync "sync"
 	"time"
 
+	"github.com/RaoH37/rdesktop/internal/applog"
 	"github.com/RaoH37/rdesktop/internal/carbonio"
 	"github.com/RaoH37/rdesktop/internal/store"
 	"github.com/RaoH37/rdesktop/internal/vault"
@@ -40,6 +44,7 @@ type Remote interface {
 	Search(ctx context.Context, query string, offset, limit int) (carbonio.Page, error)
 	SearchIDs(ctx context.Context, query string, offset, limit int) (ids []string, more bool, err error)
 	Content(ctx context.Context, id string) (io.ReadCloser, error)
+	MsgAction(ctx context.Context, op string, ids []string, folderID string) error
 }
 
 // Connector fournit un Remote authentifié. renew vaut true quand le token
@@ -56,6 +61,7 @@ type Engine struct {
 	PageSize int              // 0 : carbonio.MaxPageSize
 	Now      func() time.Time // nil : time.Now
 	OnChange func()           // dossiers ou en-têtes modifiés dans la base
+	Log      *slog.Logger     // nil : aucun journal (métadonnées seulement, voir applog)
 
 	mu stdsync.Mutex // une passe à la fois
 
@@ -67,22 +73,33 @@ type Engine struct {
 
 // Result résume une passe.
 type Result struct {
+	Sent       int // actions locales envoyées au serveur
+	Rejected   int // actions refusées par le serveur, annulées localement
+	Pending    int // actions qui restent à envoyer à la fin de la passe
 	Updated    int // en-têtes ajoutés ou modifiés
 	Deleted    int // messages supprimés localement
 	Bodies     int // .eml téléchargés
 	BodyErrors int // .eml en échec (réessayés à la passe suivante)
 }
 
-// Run fait une passe complète de synchronisation.
-func (e *Engine) Run(ctx context.Context) (Result, error) {
+// Run fait une passe complète de synchronisation : envoi des actions locales
+// (outbox.go), puis lecture.
+func (e *Engine) Run(ctx context.Context) (res Result, err error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	var res Result
+	start := time.Now()
+	defer func() {
+		res.Pending, _ = e.Mailbox.CountPendingActions(context.WithoutCancel(ctx))
+		e.logPass(res, err, time.Since(start))
+	}()
+	if err := e.flushQueue(ctx, &res); err != nil {
+		return res, err
+	}
 	if err := e.syncHeaders(ctx, &res); err != nil {
 		return res, err
 	}
-	err := e.syncBodies(ctx, &res)
+	err = e.syncBodies(ctx, &res)
 	if res.Bodies > 0 {
 		e.changed()
 	}
@@ -129,6 +146,8 @@ func (e *Engine) syncHeaders(ctx context.Context, res *Result) error {
 		query := carbonio.InFolderQuery(f.ID)
 		if f.SyncedModSeq > 0 {
 			query = carbonio.ModifiedSinceQuery(f.ID, f.SyncedModSeq)
+		} else {
+			e.log().Debug("parcours complet du dossier", "folder", f.ID, "count", f.Count)
 		}
 		n, err := e.fetchHeaders(ctx, query)
 		res.Updated += n
@@ -193,7 +212,7 @@ func (e *Engine) reconcile(ctx context.Context, f store.Folder, res *Result) (de
 			gone = append(gone, id)
 		}
 	}
-	if err := e.Mailbox.DeleteMessages(ctx, gone); err != nil {
+	if gone, err = e.Mailbox.DeleteMessages(ctx, gone); err != nil {
 		return 0, err
 	}
 	e.removeBodies(gone)
@@ -262,6 +281,7 @@ func (e *Engine) syncBodies(ctx context.Context, res *Result) error {
 			return fmt.Errorf("contenu du message %s: %w", ref.ID, err)
 		default:
 			res.BodyErrors++
+			e.log().Debug("contenu non téléchargé", "msg_id", ref.ID, applog.Err(err))
 		}
 	}
 	return nil
@@ -327,9 +347,12 @@ func (e *Engine) CleanTemp() {
 
 func (e *Engine) removeBodies(ids []string) {
 	for _, id := range ids {
-		os.Remove(emlPath(e.MailDir, id))
+		RemoveBody(e.MailDir, id)
 	}
 }
+
+// RemoveBody efface le .eml local d'un message (sans erreur s'il n'existe pas).
+func RemoveBody(mailDir, id string) { os.Remove(emlPath(mailDir, id)) }
 
 // do appelle fn avec le Remote courant ; si le token est refusé, se
 // reconnecte (une seule fois pour tous les appels concurrents) et réessaie
@@ -343,6 +366,7 @@ func (e *Engine) do(ctx context.Context, fn func(Remote) error) error {
 	if !errors.Is(err, carbonio.ErrAuthExpired) {
 		return err
 	}
+	e.log().Info("token refusé, reconnexion")
 	if r, _, err = e.getRemote(ctx, gen); err != nil {
 		return err
 	}
@@ -361,12 +385,20 @@ func (e *Engine) getRemote(ctx context.Context, staleGen int) (Remote, int, erro
 	r, err := e.Connect(ctx, staleGen >= 0)
 	if err != nil {
 		e.remote = nil
-		return nil, 0, err
+		return nil, 0, &connectError{err}
 	}
 	e.remote = r
 	e.remoteGen++
 	return r, e.remoteGen, nil
 }
+
+// connectError : échec de la connexion (et non de l'appel lui-même). Une
+// faute renvoyée par l'authentification ne doit pas passer pour un refus de
+// l'action envoyée.
+type connectError struct{ err error }
+
+func (c *connectError) Error() string { return c.err.Error() }
+func (c *connectError) Unwrap() error { return c.err }
 
 // FetchBody télécharge le .eml d'un message à la demande (message plus
 // ancien que BodyDays, ou pas encore téléchargé). Peut tourner pendant une
@@ -391,6 +423,25 @@ func (e *Engine) now() time.Time {
 		return e.Now()
 	}
 	return time.Now()
+}
+
+func (e *Engine) log() *slog.Logger { return applog.Or(e.Log) }
+
+// logPass résume une passe : Info si elle a changé quelque chose, Debug si
+// rien n'a bougé (une passe toutes les 5 min), Warn en cas d'échec.
+func (e *Engine) logPass(res Result, err error, d time.Duration) {
+	attrs := []any{"ms", d.Milliseconds(),
+		"sent", res.Sent, "rejected", res.Rejected, "pending", res.Pending,
+		"updated", res.Updated, "deleted", res.Deleted,
+		"bodies", res.Bodies, "body_errors", res.BodyErrors}
+	switch {
+	case err != nil:
+		e.log().Warn("passe de synchronisation en échec", append(attrs, applog.Err(err))...)
+	case res.Sent+res.Rejected+res.Updated+res.Deleted+res.Bodies+res.BodyErrors > 0:
+		e.log().Info("passe de synchronisation", attrs...)
+	default:
+		e.log().Debug("passe de synchronisation", attrs...)
+	}
 }
 
 func (e *Engine) changed() {
