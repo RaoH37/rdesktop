@@ -32,6 +32,7 @@ type homeScreen struct {
 	folders     folderTree
 	headers     []appsync.Header
 	folderID    string // dossier affiché
+	syncing     string // dossier en cours de synchronisation (indicateur dans l'arbre)
 	selected    string // message sélectionné
 	loadGen     int    // ignore les chargements dépassés
 	asking      bool   // dialogue de nouveau mot de passe ouvert
@@ -52,13 +53,9 @@ func (c *controller) buildHome() *homeScreen {
 	h.tree = widget.NewTree(
 		func(id widget.TreeNodeID) []widget.TreeNodeID { return h.folders.children[id] },
 		func(id widget.TreeNodeID) bool { return id == "" || len(h.folders.children[id]) > 0 },
-		func(bool) fyne.CanvasObject {
-			l := widget.NewLabel("")
-			l.Truncation = fyne.TextTruncateEllipsis
-			return l
-		},
+		func(bool) fyne.CanvasObject { return newFolderRow() },
 		func(id widget.TreeNodeID, _ bool, o fyne.CanvasObject) {
-			o.(*widget.Label).SetText(h.folders.label(id))
+			o.(*folderRow).set(h.folders.label(id), id == h.syncing)
 		},
 	)
 	h.tree.OnSelected = h.openFolder
@@ -115,8 +112,65 @@ func (c *controller) buildHome() *homeScreen {
 					h.reload()
 				}
 			})
+		},
+		func(folderID string) {
+			fyne.Do(func() {
+				if c.sess == sess {
+					h.setSyncing(folderID)
+				}
+			})
 		})
 	return h
+}
+
+// setSyncing affiche l'indicateur au bout de la ligne du dossier en cours de
+// synchronisation ("" : aucun).
+func (h *homeScreen) setSyncing(folderID string) {
+	if folderID == h.syncing {
+		return
+	}
+	old := h.syncing
+	h.syncing = folderID
+	for _, id := range []string{old, folderID} {
+		if id != "" {
+			h.tree.RefreshItem(id)
+		}
+	}
+}
+
+// folderRow : ligne de l'arbre des dossiers, nom puis indicateur de
+// synchronisation (caché hors synchronisation du dossier).
+type folderRow struct {
+	widget.BaseWidget
+	name     *widget.Label
+	activity *widget.Activity
+}
+
+func newFolderRow() *folderRow {
+	r := &folderRow{name: widget.NewLabel(""), activity: widget.NewActivity()}
+	r.name.Truncation = fyne.TextTruncateEllipsis
+	r.activity.Hide()
+	r.ExtendBaseWidget(r)
+	return r
+}
+
+func (r *folderRow) set(name string, syncing bool) {
+	r.name.SetText(name)
+	if syncing == r.activity.Visible() {
+		return
+	}
+	if syncing {
+		r.activity.Show()
+		r.activity.Start()
+	} else {
+		r.activity.Stop()
+		r.activity.Hide()
+	}
+	r.Refresh()
+}
+
+func (r *folderRow) CreateRenderer() fyne.WidgetRenderer {
+	return widget.NewSimpleRenderer(container.NewBorder(nil, nil, nil, r.activity, r.name))
 }
 
 // deleteAccount : action « Supprimer ce compte… » du menu. Les actions en

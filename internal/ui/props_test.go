@@ -4,6 +4,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"fyne.io/fyne/v2/test"
 )
 
 func TestIntervalLabel(t *testing.T) {
@@ -24,5 +26,18 @@ func TestIntervalOptions(t *testing.T) {
 	got := intervalOptions(45 * time.Minute)
 	if len(got) != len(syncIntervalChoices)+1 || !slices.IsSorted(got) || !slices.Contains(got, 45*time.Minute) {
 		t.Fatalf("valeur hors liste : %v", got)
+	}
+}
+
+func TestFolderRowSyncing(t *testing.T) {
+	test.NewTempApp(t)
+	r := newFolderRow()
+	r.set("Réception", true)
+	if !r.activity.Visible() || r.name.Text != "Réception" {
+		t.Fatal("indicateur attendu pendant la synchronisation")
+	}
+	r.set("Réception", false)
+	if r.activity.Visible() {
+		t.Fatal("indicateur visible après la synchronisation")
 	}
 }

@@ -98,7 +98,7 @@ func TestSessionSync(t *testing.T) {
 	}
 	defer sess.Close()
 	statuses := make(chan appsync.Status, 10)
-	sess.StartSync(func(st appsync.Status) { statuses <- st }, nil)
+	sess.StartSync(func(st appsync.Status) { statuses <- st }, nil, nil)
 	if st := waitStatus(t, statuses); st.Err != nil {
 		t.Fatal(st.Err)
 	}
@@ -157,7 +157,7 @@ func TestOpenMessage(t *testing.T) {
 	}
 
 	statuses := make(chan appsync.Status, 10)
-	sess.StartSync(func(st appsync.Status) { statuses <- st }, nil)
+	sess.StartSync(func(st appsync.Status) { statuses <- st }, nil, nil)
 	if st := waitStatus(t, statuses); st.Err != nil || st.Result.Bodies != 1 {
 		t.Fatalf("état = %+v", st)
 	}
@@ -193,7 +193,7 @@ func TestSessionActions(t *testing.T) {
 	sess := create(t, s, alice)
 	ctx := context.Background()
 	statuses := make(chan appsync.Status, 10)
-	sess.StartSync(func(st appsync.Status) { statuses <- st }, nil)
+	sess.StartSync(func(st appsync.Status) { statuses <- st }, nil, nil)
 	if st := waitStatus(t, statuses); st.Err != nil {
 		t.Fatal(st.Err)
 	}
@@ -248,7 +248,7 @@ func TestSessionLogHasNoPersonalData(t *testing.T) {
 		t.Fatal(err)
 	}
 	statuses := make(chan appsync.Status, 10)
-	sess.StartSync(func(st appsync.Status) { statuses <- st }, nil)
+	sess.StartSync(func(st appsync.Status) { statuses <- st }, nil, nil)
 	waitStatus(t, statuses)
 	os.Remove(filepath.Join(sess.Account.MailDir, "100.eml"))
 	sess.OpenMessage(ctx, "100")
@@ -307,7 +307,7 @@ func TestDebugMode(t *testing.T) {
 		t.Fatal("mode debug actif par défaut")
 	}
 	statuses := make(chan appsync.Status, 10)
-	sess.StartSync(func(st appsync.Status) { statuses <- st }, nil)
+	sess.StartSync(func(st appsync.Status) { statuses <- st }, nil, nil)
 	waitStatus(t, statuses) // passe avec changements : Info
 	sess.SyncNow()
 	waitStatus(t, statuses) // passe sans changement : Debug, non écrite

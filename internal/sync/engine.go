@@ -71,6 +71,10 @@ type Engine struct {
 	PageSize int              // 0 : carbonio.MaxPageSize
 	Now      func() time.Time // nil : time.Now
 	OnChange func()           // dossiers ou en-têtes modifiés dans la base
+	// OnFolder : dossier dont les en-têtes sont en cours de lecture ou de
+	// rapprochement ; "" quand la lecture des en-têtes est finie (ou a
+	// échoué). Appelé depuis la goroutine de la passe.
+	OnFolder func(folderID string)
 	// NotifyEvery : délai minimal entre deux OnChange en cours de passe
 	// (chaque OnChange fait relire et déchiffrer le dossier affiché).
 	// 0 : DefaultNotifyEvery.
@@ -160,9 +164,14 @@ func (e *Engine) syncHeaders(ctx context.Context, res *Result) error {
 		}
 	}
 
+	if len(todo) > 0 {
+		defer e.folder("")
+	}
+
 	// Étape 2 : ajouts et modifications, dans tous les dossiers d'abord.
 	slices.SortStableFunc(todo, func(a, b store.Folder) int { return compareFolders(a.ID, b.ID) })
 	for _, f := range todo {
+		e.folder(f.ID)
 		query := carbonio.InFolderQuery(f.ID)
 		if f.SyncedModSeq > 0 {
 			query = carbonio.ModifiedSinceQuery(f.ID, f.SyncedModSeq)
@@ -199,6 +208,7 @@ func (e *Engine) reconcile(ctx context.Context, f store.Folder, res *Result) (de
 	if err != nil || n == f.Count {
 		return 0, err
 	}
+	e.folder(f.ID)
 	server := map[string]bool{}
 	query := carbonio.InFolderQuery(f.ID)
 	for offset := 0; ; {
@@ -476,6 +486,13 @@ func (e *Engine) changed() {
 	e.lastNotify = time.Now()
 	if e.OnChange != nil {
 		e.OnChange()
+	}
+}
+
+// folder signale le dossier en cours (voir OnFolder).
+func (e *Engine) folder(id string) {
+	if e.OnFolder != nil {
+		e.OnFolder(id)
 	}
 }
 

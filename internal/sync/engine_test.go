@@ -617,3 +617,31 @@ func TestLoopReschedule(t *testing.T) {
 		t.Fatal("pas de passe après le nouvel intervalle")
 	}
 }
+
+// OnFolder suit les dossiers lus dans l'ordre, puis "" ; rien si aucun
+// dossier n'a changé.
+func TestOnFolder(t *testing.T) {
+	f := newFixture(t)
+	f.srv.addFolder("10", "1", "Projets")
+	f.srv.add("2", time.Hour, "a")
+	f.srv.add("10", time.Hour, "b")
+	var calls []string
+	f.engine.OnFolder = func(id string) { calls = append(calls, id) }
+	f.run(t)
+	// "5" (Envoyés) : vide et inchangé, pas lu.
+	if want := []string{"2", "10", ""}; !slices.Equal(calls, want) {
+		t.Fatalf("OnFolder = %q, attendu %q", calls, want)
+	}
+
+	calls = nil
+	f.run(t)
+	if len(calls) != 0 {
+		t.Fatalf("passe sans changement : OnFolder = %q", calls)
+	}
+
+	f.srv.add("10", time.Hour, "c")
+	f.run(t)
+	if want := []string{"10", ""}; !slices.Equal(calls, want) {
+		t.Fatalf("un dossier modifié : OnFolder = %q, attendu %q", calls, want)
+	}
+}

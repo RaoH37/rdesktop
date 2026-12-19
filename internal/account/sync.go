@@ -73,10 +73,11 @@ func (s *Session) loadSyncInterval(ctx context.Context) {
 type RemoteFactory func(soapURL string, token carbonio.Token, trace *slog.Logger) appsync.Remote
 
 // StartSync lance la synchronisation en tâche de fond, jusqu'à Close.
-// onStatus et onChange (peuvent être nil) sont appelés depuis la goroutine
-// de synchronisation : l'UI doit repasser par fyne.Do.
+// onStatus, onChange et onFolder (dossier en cours, voir Engine.OnFolder ;
+// peuvent être nil) sont appelés depuis la goroutine de synchronisation :
+// l'UI doit repasser par fyne.Do.
 // Sans RemoteFactory (Service.Remote nil), ne fait rien.
-func (s *Session) StartSync(onStatus func(appsync.Status), onChange func()) {
+func (s *Session) StartSync(onStatus func(appsync.Status), onChange func(), onFolder func(folderID string)) {
 	if s.svc.Remote == nil {
 		return
 	}
@@ -93,7 +94,7 @@ func (s *Session) StartSync(onStatus func(appsync.Status), onChange func()) {
 	}
 	engine := &appsync.Engine{
 		Mailbox: s.Mailbox, Vault: s.Vault, MailDir: s.Account.MailDir,
-		BodyDays: days, Connect: s.remote, OnChange: onChange, Log: s.log(),
+		BodyDays: days, Connect: s.remote, OnChange: onChange, OnFolder: onFolder, Log: s.log(),
 	}
 	s.log().Info("synchronisation démarrée", "body_days", days, "interval_min", int(s.SyncInterval().Minutes()))
 	ctx, cancel := context.WithCancel(context.Background())
