@@ -55,22 +55,14 @@ func (c *controller) buildHome() *homeScreen {
 	h.debugBanner = newDebugBanner()
 
 	h.tree = widget.NewTree(
-		h.treeChildren,
-		func(id widget.TreeNodeID) bool {
-			return id == "" || id == userRootID || len(h.folders.children[id]) > 0
-		},
+		func(id widget.TreeNodeID) []widget.TreeNodeID { return h.folders.children[id] },
+		func(id widget.TreeNodeID) bool { return id == "" || len(h.folders.children[id]) > 0 },
 		func(bool) fyne.CanvasObject { return newFolderRow(h.tapFolder, h.doubleTapFolder, h.folderMenu) },
 		func(id widget.TreeNodeID, _ bool, o fyne.CanvasObject) {
-			row := o.(*folderRow)
-			if id == userRootID {
-				row.setAccount(h.sess.Account.Email)
-				return
-			}
-			row.set(id, h.folders.label(id), h.folders.color(id), h.tree.IsBranchOpen(id), id == h.syncing)
+			o.(*folderRow).set(id, h.folders.label(id), h.folders.color(id), h.tree.IsBranchOpen(id), id == h.syncing)
 		},
 	)
 	h.tree.OnSelected = h.openFolder
-	h.tree.OpenBranch(userRootID)
 	// Icône dossier ouvert / fermé : la ligne est redessinée au dépliage.
 	h.tree.OnBranchOpened = func(id widget.TreeNodeID) { h.tree.RefreshItem(id) }
 	h.tree.OnBranchClosed = func(id widget.TreeNodeID) { h.tree.RefreshItem(id) }
@@ -107,7 +99,14 @@ func (c *controller) buildHome() *homeScreen {
 	right := container.NewHSplit(container.NewStack(h.list, container.NewCenter(h.empty)),
 		container.NewStack(h.reader, h.info.root))
 	right.Offset = 0.42
-	split := container.NewHSplit(h.tree, right)
+	// Colonne des dossiers : le compte dans un bloc à part (pas un nœud de
+	// l'arbre), puis l'arbre des dossiers.
+	account := newAccountHeader(h.sess.Account.Email, func(pos fyne.Position) {
+		menu := fyne.NewMenu("", fyne.NewMenuItem("Ajouter un dossier…", func() { h.askSubfolder(userRootID) }))
+		widget.ShowPopUpMenuAtPosition(menu, c.win.Canvas(), pos)
+	})
+	folders := container.NewBorder(container.NewVBox(account, widget.NewSeparator()), nil, nil, nil, h.tree)
+	split := container.NewHSplit(folders, right)
 	split.Offset = 0.18
 
 	h.top = container.NewVBox(h.debugBanner)
@@ -143,32 +142,12 @@ func (c *controller) buildHome() *homeScreen {
 }
 
 // userRootID : racine de la boîte dans Carbonio (USER_ROOT, ID fixe), parent
-// des dossiers de premier niveau. Elle apparaît en tête de l'arbre sous
-// l'adresse du compte.
+// des dossiers de premier niveau (« Ajouter un dossier… » sur le bloc du compte).
 const userRootID = "1"
-
-// treeChildren : le compte en tête de l'arbre, puis ses dossiers.
-func (h *homeScreen) treeChildren(id widget.TreeNodeID) []widget.TreeNodeID {
-	switch id {
-	case "":
-		return []widget.TreeNodeID{userRootID}
-	case userRootID:
-		return h.folders.children[""]
-	}
-	return h.folders.children[id]
-}
 
 // tapFolder : simple clic sur un dossier (la ligne reçoit les clics, voir
 // folderRow) : l'ouvre et revient à la lecture des messages.
 func (h *homeScreen) tapFolder(id string) {
-	if id == userRootID { // le compte : déplier ou replier
-		if h.tree.IsBranchOpen(id) {
-			h.tree.CloseBranch(id)
-		} else {
-			h.tree.OpenBranch(id)
-		}
-		return
-	}
 	h.showReader()
 	h.tree.Select(id)
 }
@@ -176,9 +155,6 @@ func (h *homeScreen) tapFolder(id string) {
 // doubleTapFolder : double-clic sur un dossier : l'ouvre et affiche sa vue
 // à la place de la lecture des messages.
 func (h *homeScreen) doubleTapFolder(id string) {
-	if id == userRootID {
-		return
-	}
 	h.tree.Select(id)
 	if h.info.show(id) {
 		h.reader.Hide()
@@ -265,18 +241,8 @@ func (r *folderRow) DoubleTapped(*fyne.PointEvent) {
 	}
 }
 
-// setAccount : ligne du compte, en tête de l'arbre.
-func (r *folderRow) setAccount(email string) {
-	r.id = userRootID
-	r.icon.SetResource(theme.AccountIcon())
-	r.name.TextStyle = fyne.TextStyle{Bold: true}
-	r.name.SetText(email)
-	r.setSyncing(false)
-}
-
 func (r *folderRow) set(id, name, color string, open, syncing bool) {
 	r.id = id
-	r.name.TextStyle = fyne.TextStyle{}
 	r.name.SetText(name)
 	r.icon.SetResource(folderIcon(open, color))
 	r.setSyncing(syncing)
@@ -350,7 +316,9 @@ func (h *homeScreen) reload() {
 		if id := h.selectNext; id != "" {
 			if f, ok := h.folders.byID[id]; ok {
 				h.selectNext = ""
-				h.tree.OpenBranch(f.ParentID)
+				if f.ParentID != userRootID {
+					h.tree.OpenBranch(f.ParentID)
+				}
 				h.tree.ScrollTo(id)
 				h.tree.Select(id)
 			}
@@ -373,10 +341,6 @@ func (h *homeScreen) reload() {
 }
 
 func (h *homeScreen) openFolder(id widget.TreeNodeID) {
-	if id == userRootID { // le compte n'est pas un dossier de messages
-		h.tree.Unselect(id)
-		return
-	}
 	if id == h.folderID {
 		return
 	}

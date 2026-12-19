@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
 
 	appsync "github.com/RaoH37/rdesktop/internal/sync"
@@ -58,31 +59,17 @@ func TestFolderInfoShow(t *testing.T) {
 	}
 }
 
-// Le compte est en tête de l'arbre, ses dossiers de premier niveau dessous.
-func TestTreeAccountNode(t *testing.T) {
+// Bloc du compte : adresse affichée, clic droit transmis avec sa position.
+func TestAccountHeader(t *testing.T) {
 	test.NewTempApp(t)
-	h := &homeScreen{folders: newFolderTree([]appsync.Folder{
-		{ID: "2", ParentID: "1", Name: "Inbox"},
-		{ID: "257", ParentID: "2", Name: "Projets"},
-		{ID: "259", ParentID: "1", Name: "Perso"},
-	})}
-	if got := h.treeChildren(""); len(got) != 1 || got[0] != userRootID {
-		t.Fatalf("racine = %v", got)
+	var got fyne.Position
+	menus := 0
+	a := newAccountHeader("alice@example.test", func(pos fyne.Position) { menus++; got = pos })
+	if a.name.Text != "alice@example.test" {
+		t.Fatalf("adresse = %q", a.name.Text)
 	}
-	if got := h.treeChildren(userRootID); len(got) != 2 || got[0] != "2" || got[1] != "259" {
-		t.Fatalf("compte = %v", got)
-	}
-	if got := h.treeChildren("2"); len(got) != 1 || got[0] != "257" {
-		t.Fatalf("Réception = %v", got)
-	}
-
-	r := newFolderRow(nil, nil, nil)
-	r.setAccount("alice@example.test")
-	if r.id != userRootID || r.name.Text != "alice@example.test" || !r.name.TextStyle.Bold {
-		t.Fatalf("ligne du compte : %q %q", r.id, r.name.Text)
-	}
-	r.set("2", "Réception", "", false, false) // ligne recyclée
-	if r.name.TextStyle.Bold {
-		t.Fatal("style du compte resté sur un dossier")
+	a.TappedSecondary(&fyne.PointEvent{AbsolutePosition: fyne.NewPos(10, 20)})
+	if menus != 1 || got != fyne.NewPos(10, 20) {
+		t.Fatalf("menu : %d %v", menus, got)
 	}
 }
