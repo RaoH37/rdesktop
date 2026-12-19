@@ -645,3 +645,42 @@ func TestOnFolder(t *testing.T) {
 		t.Fatalf("un dossier modifié : OnFolder = %q, attendu %q", calls, want)
 	}
 }
+
+// La couleur des dossiers suit celle du serveur (index ou RGB), chiffrée en base.
+func TestFolderColor(t *testing.T) {
+	f := newFixture(t)
+	f.srv.addFolder("10", "1", "Projets")
+	f.srv.folders["10"].Color = 5
+	f.srv.folders["5"].RGB = "#3366CC"
+	f.run(t)
+
+	colors := func() map[string]string {
+		fs, err := LoadFolders(context.Background(), f.engine.Mailbox, f.engine.Vault)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]string{}
+		for _, x := range fs {
+			m[x.ID] = x.Color
+		}
+		return m
+	}
+	if got := colors(); got["2"] != "" || got["10"] != "5" || got["5"] != "#3366CC" {
+		t.Fatalf("couleurs = %v", got)
+	}
+
+	// Changement de couleur seul : pas de changement de i4ms, repris quand même.
+	f.srv.folders["10"].Color = 0
+	f.srv.folders["10"].RGB = "#00AA00"
+	f.run(t)
+	if got := colors(); got["10"] != "#00AA00" {
+		t.Fatalf("après changement : %v", got)
+	}
+
+	rows, _ := f.engine.Mailbox.ListFolders(context.Background())
+	for _, r := range rows {
+		if bytes.Contains(r.Color, []byte("00AA00")) {
+			t.Fatal("couleur stockée en clair")
+		}
+	}
+}

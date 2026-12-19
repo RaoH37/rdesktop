@@ -46,6 +46,10 @@ type Folder struct {
 	Unread   int
 	Count    int // n : nombre de messages
 	ModSeq   int // i4ms : change à chaque entrée, sortie ou changement de drapeau
+	// Couleur choisie dans Carbonio : RGB ("#RRGGBB") si elle est
+	// personnalisée, sinon Color, index de la palette (0 : aucune).
+	Color int
+	RGB   string
 }
 
 // Address est une adresse email avec son nom affiché.
@@ -116,6 +120,7 @@ func (m *Mailbox) Folders(ctx context.Context) ([]Folder, error) {
 				out = append(out, Folder{
 					ID: f.ID, ParentID: f.ParentID, Name: f.Name, View: f.View, Flags: f.Flags,
 					Unread: f.UnRead, Count: f.Count, ModSeq: f.ImapModSeq,
+					Color: f.Color, RGB: f.RGB,
 				})
 			}
 			walk(f.Folders)

@@ -56,7 +56,7 @@ func (c *controller) buildHome() *homeScreen {
 		func(id widget.TreeNodeID) bool { return id == "" || len(h.folders.children[id]) > 0 },
 		func(bool) fyne.CanvasObject { return newFolderRow() },
 		func(id widget.TreeNodeID, _ bool, o fyne.CanvasObject) {
-			o.(*folderRow).set(h.folders.label(id), h.tree.IsBranchOpen(id), id == h.syncing)
+			o.(*folderRow).set(h.folders.label(id), h.folders.color(id), h.tree.IsBranchOpen(id), id == h.syncing)
 		},
 	)
 	h.tree.OnSelected = h.openFolder
@@ -160,13 +160,9 @@ func newFolderRow() *folderRow {
 	return r
 }
 
-func (r *folderRow) set(name string, open, syncing bool) {
+func (r *folderRow) set(name, color string, open, syncing bool) {
 	r.name.SetText(name)
-	if open {
-		r.icon.SetResource(theme.FolderOpenIcon())
-	} else {
-		r.icon.SetResource(theme.FolderIcon())
-	}
+	r.icon.SetResource(folderIcon(open, color))
 	if syncing == r.activity.Visible() {
 		return
 	}

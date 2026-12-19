@@ -95,8 +95,11 @@ func TestFolders(t *testing.T) {
 	if inbox.Name != "Inbox" || inbox.ParentID != "1" || inbox.Count != 42 || inbox.Unread != 3 || inbox.ModSeq != 5100 {
 		t.Fatalf("Inbox = %+v", inbox)
 	}
-	if fs[1].ParentID != "2" || fs[1].ModSeq != 4800 {
+	if fs[1].ParentID != "2" || fs[1].ModSeq != 4800 || fs[1].Color != 5 || fs[1].RGB != "" {
 		t.Fatalf("Projets = %+v", fs[1])
+	}
+	if fs[0].Color != 0 || fs[0].RGB != "" || fs[3].RGB != "#3366CC" {
+		t.Fatalf("couleurs : Inbox = %+v, Recherche = %+v", fs[0], fs[3])
 	}
 	if ms.last["view"] != "message" {
 		t.Fatalf("requête = %v", ms.last)

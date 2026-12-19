@@ -128,6 +128,13 @@ ALTER TABLE sync_queue ADD COLUMN next_at INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE sync_queue ADD COLUMN error TEXT NOT NULL DEFAULT '';
 CREATE INDEX idx_sync_queue_entity ON sync_queue(entity, entity_id, status);`,
 	},
+	{
+		version: 4,
+		name:    "folder_color",
+		sql: `
+-- Couleur du dossier choisie dans Carbonio, chiffrée (voir sync.sealFolder).
+ALTER TABLE folders ADD COLUMN color BLOB;`,
+	},
 }
 
 // migrate applique dans l'ordre les migrations pas encore enregistrées dans

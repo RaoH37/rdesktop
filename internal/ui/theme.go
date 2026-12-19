@@ -7,6 +7,7 @@ package ui
 
 import (
 	"image/color"
+	"strings"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/theme"
@@ -65,6 +66,12 @@ func loadFont(path string) fyne.Resource {
 }
 
 func (t *appTheme) Color(name fyne.ThemeColorName, _ fyne.ThemeVariant) color.Color {
+	if s, ok := strings.CutPrefix(string(name), folderColorPrefix); ok {
+		if c, ok := parseFolderColor(s); ok {
+			return c
+		}
+		return colForeground
+	}
 	switch name {
 	case theme.ColorNameBackground:
 		return colBackground

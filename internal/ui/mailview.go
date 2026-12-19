@@ -78,6 +78,9 @@ func (t folderTree) label(id string) string {
 	return name
 }
 
+// color : couleur du dossier choisie dans Carbonio (voir folder_color.go).
+func (t folderTree) color(id string) string { return t.byID[id].Color }
+
 var shortMonths = [...]string{"janv.", "févr.", "mars", "avr.", "mai", "juin",
 	"juil.", "août", "sept.", "oct.", "nov.", "déc."}
 

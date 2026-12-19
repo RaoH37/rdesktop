@@ -5,11 +5,12 @@ import (
 	"database/sql"
 )
 
-// Folder est une ligne de la table folders. Name est chiffré.
+// Folder est une ligne de la table folders. Name et Color sont chiffrés.
 type Folder struct {
 	ID           string
 	ParentID     string
 	Name         []byte
+	Color        []byte // nil : pas encore connue (base d'avant la migration 4)
 	View         string
 	Flags        string
 	Unread       int
@@ -49,7 +50,7 @@ type MessageRef struct {
 // ListFolders renvoie tous les dossiers.
 func (m *Mailbox) ListFolders(ctx context.Context) ([]Folder, error) {
 	rows, err := m.sql.QueryContext(ctx, `
-SELECT id, parent_id, name, view, flags, unread, count, server_modseq, synced_modseq
+SELECT id, parent_id, name, color, view, flags, unread, count, server_modseq, synced_modseq
 FROM folders ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -58,7 +59,7 @@ FROM folders ORDER BY id`)
 	var out []Folder
 	for rows.Next() {
 		var f Folder
-		if err := rows.Scan(&f.ID, &f.ParentID, &f.Name, &f.View, &f.Flags,
+		if err := rows.Scan(&f.ID, &f.ParentID, &f.Name, &f.Color, &f.View, &f.Flags,
 			&f.Unread, &f.Count, &f.ServerModSeq, &f.SyncedModSeq); err != nil {
 			return nil, err
 		}
@@ -82,13 +83,13 @@ func (m *Mailbox) ReplaceFolders(ctx context.Context, folders []Folder) (removed
 	for _, f := range folders {
 		keep[f.ID] = true
 		if _, err := tx.ExecContext(ctx, `
-INSERT INTO folders(id, parent_id, name, view, flags, unread, count, server_modseq)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO folders(id, parent_id, name, color, view, flags, unread, count, server_modseq)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
-	parent_id = excluded.parent_id, name = excluded.name, view = excluded.view,
+	parent_id = excluded.parent_id, name = excluded.name, color = excluded.color, view = excluded.view,
 	flags = excluded.flags, unread = excluded.unread, count = excluded.count,
 	server_modseq = excluded.server_modseq`,
-			f.ID, f.ParentID, f.Name, f.View, f.Flags, f.Unread, f.Count, f.ServerModSeq); err != nil {
+			f.ID, f.ParentID, f.Name, f.Color, f.View, f.Flags, f.Unread, f.Count, f.ServerModSeq); err != nil {
 			return nil, err
 		}
 	}

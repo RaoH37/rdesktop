@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,8 +21,11 @@ type Folder struct {
 	ID       string
 	ParentID string
 	Name     string
-	Unread   int
-	Count    int
+	// Color : couleur choisie dans Carbonio, "#RRGGBB" (personnalisée) ou
+	// index de la palette "1"…"9" ; "" : aucune.
+	Color  string
+	Unread int
+	Count  int
 }
 
 // Header est l'en-tête déchiffré d'un message, prêt à afficher.
@@ -55,14 +59,28 @@ type recipients struct {
 // Chaque valeur chiffrée a un aad qui l'identifie : une valeur recopiée
 // ailleurs dans la base ne se déchiffre pas.
 func folderAAD(id string) string         { return "folder:" + id + ":name" }
+func folderColorAAD(id string) string    { return "folder:" + id + ":color" }
 func messageAAD(id, field string) string { return "message:" + id + ":" + field }
 func emlAAD(id string) []byte            { return []byte("eml:" + id) }
 
 func sealFolder(v *vault.Vault, f carbonio.Folder) store.Folder {
 	return store.Folder{
 		ID: f.ID, ParentID: f.ParentID, Name: v.SealString(f.Name, folderAAD(f.ID)),
-		View: f.View, Flags: f.Flags, Unread: f.Unread, Count: f.Count, ServerModSeq: f.ModSeq,
+		Color: v.SealString(folderColor(f), folderColorAAD(f.ID)),
+		View:  f.View, Flags: f.Flags, Unread: f.Unread, Count: f.Count, ServerModSeq: f.ModSeq,
 	}
+}
+
+// folderColor : RGB si la couleur est personnalisée, sinon l'index de la
+// palette, "" sans couleur.
+func folderColor(f carbonio.Folder) string {
+	switch {
+	case f.RGB != "":
+		return f.RGB
+	case f.Color > 0:
+		return strconv.Itoa(f.Color)
+	}
+	return ""
 }
 
 func sealMessage(v *vault.Vault, m carbonio.Message) (store.Message, error) {
@@ -125,7 +143,13 @@ func LoadFolders(ctx context.Context, mb *store.Mailbox, v *vault.Vault) ([]Fold
 		if err != nil {
 			return nil, fmt.Errorf("dossier %s: %w", f.ID, err)
 		}
-		out = append(out, Folder{ID: f.ID, ParentID: f.ParentID, Name: name, Unread: f.Unread, Count: f.Count})
+		color := ""
+		if f.Color != nil {
+			if color, err = v.OpenString(f.Color, folderColorAAD(f.ID)); err != nil {
+				return nil, fmt.Errorf("dossier %s: %w", f.ID, err)
+			}
+		}
+		out = append(out, Folder{ID: f.ID, ParentID: f.ParentID, Name: name, Color: color, Unread: f.Unread, Count: f.Count})
 	}
 	return out, nil
 }

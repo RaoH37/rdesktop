@@ -2,11 +2,11 @@
  "Body":{"GetFolderResponse":{"_jsns":"urn:zimbraMail","folder":[
   {"id":"1","uuid":"u1","name":"USER_ROOT","absFolderPath":"/","l":"11","f":"","n":0,"i4ms":1,"s":0,"folder":[
     {"id":"2","uuid":"u2","name":"Inbox","absFolderPath":"/Inbox","l":"1","view":"message","u":3,"n":42,"s":123456,"i4ms":5100,"i4next":300,"ms":1,"rev":1,"folder":[
-      {"id":"257","uuid":"u257","name":"Projets","absFolderPath":"/Inbox/Projets","l":"2","view":"message","n":7,"u":0,"i4ms":4800,"ms":200,"rev":200}
+      {"id":"257","uuid":"u257","name":"Projets","absFolderPath":"/Inbox/Projets","l":"2","view":"message","color":5,"n":7,"u":0,"i4ms":4800,"ms":200,"rev":200}
     ]},
     {"id":"3","uuid":"u3","name":"Trash","absFolderPath":"/Trash","l":"1","n":0,"i4ms":12},
     {"id":"7","uuid":"u7","name":"Contacts","absFolderPath":"/Contacts","l":"1","view":"contact","n":3,"i4ms":9},
-    {"id":"260","uuid":"u260","name":"Recherche","absFolderPath":"/Recherche","l":"1","view":"message","n":0,"i4ms":0}
+    {"id":"260","uuid":"u260","name":"Recherche","absFolderPath":"/Recherche","l":"1","view":"message","rgb":"#3366CC","n":0,"i4ms":0}
    ],
    "link":[{"id":"300","name":"Partagé","l":"1","view":"message","owner":"bob@example.test","zid":"z","rid":2}],
    "search":[{"id":"301","name":"Non lus","l":"1","query":"is:unread"}]}
