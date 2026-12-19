@@ -22,8 +22,11 @@ const (
 	OpRename = "rename" // tag : nom (lu dans tags.name à l'envoi)
 )
 
-// TrashFolderID : ID fixe de la corbeille.
-const TrashFolderID = "3"
+// ID fixes de la corbeille et du dossier spam.
+const (
+	TrashFolderID = "3"
+	SpamFolderID  = "4"
+)
 
 // États d'une action de la file.
 const (

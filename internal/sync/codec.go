@@ -272,6 +272,21 @@ func LoadHeaders(ctx context.Context, mb *store.Mailbox, v *vault.Vault, folderI
 	if err != nil {
 		return nil, err
 	}
+	return openHeaders(ctx, v, rows)
+}
+
+// LoadTagHeaders lit et déchiffre les en-têtes des messages qui portent le
+// tag tagID, tous dossiers confondus sauf la corbeille et le spam (comme la
+// recherche de Carbonio par défaut), du plus récent au plus ancien.
+func LoadTagHeaders(ctx context.Context, mb *store.Mailbox, v *vault.Vault, tagID string) ([]Header, error) {
+	rows, err := mb.ListTaggedMessages(ctx, tagID, store.TrashFolderID, store.SpamFolderID)
+	if err != nil {
+		return nil, err
+	}
+	return openHeaders(ctx, v, rows)
+}
+
+func openHeaders(ctx context.Context, v *vault.Vault, rows []store.Message) ([]Header, error) {
 	out := make([]Header, 0, len(rows))
 	for _, m := range rows {
 		if err := ctx.Err(); err != nil {

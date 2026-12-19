@@ -25,9 +25,9 @@ func TestSortTags(t *testing.T) {
 
 func TestTagRow(t *testing.T) {
 	test.NewTempApp(t)
-	var gotIndex int
+	var gotIndex, tapped int
 	var gotPos fyne.Position
-	r := newTagRow(func(i int, pos fyne.Position) { gotIndex, gotPos = i, pos })
+	r := newTagRow(func(i int) { tapped = i }, func(i int, pos fyne.Position) { gotIndex, gotPos = i, pos })
 	r.set(2, appsync.Tag{ID: "64", Name: "Important", Color: "5"})
 	if r.name.Text != "Important" || r.icon.Resource == tagIcon {
 		t.Fatalf("ligne : %q, icône non colorée", r.name.Text)
@@ -35,6 +35,17 @@ func TestTagRow(t *testing.T) {
 	r.TappedSecondary(&fyne.PointEvent{AbsolutePosition: fyne.NewPos(3, 4)})
 	if gotIndex != 2 || gotPos != fyne.NewPos(3, 4) {
 		t.Fatalf("menu : %d %v", gotIndex, gotPos)
+	}
+	// La ligne gère le clic droit : le pilote lui envoie aussi le clic gauche,
+	// qui n'atteindrait jamais la liste si elle ne le traitait pas.
+	var o fyne.CanvasObject = r
+	tap, ok := o.(fyne.Tappable)
+	if !ok {
+		t.Fatal("tagRow ne gère pas le clic gauche")
+	}
+	tap.Tapped(&fyne.PointEvent{})
+	if tapped != 2 {
+		t.Fatalf("clic : index %d", tapped)
 	}
 	r.set(0, appsync.Tag{ID: "65", Name: "Perso"})
 	if r.icon.Resource != tagIcon {

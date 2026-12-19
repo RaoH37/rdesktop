@@ -918,4 +918,19 @@ func TestHeaderTags(t *testing.T) {
 	if len(hs) != 2 || !slices.Equal(hs[0].Tags, []string{"65", "64"}) || hs[1].Tags != nil {
 		t.Fatalf("tags = %q / %q", hs[0].Tags, hs[1].Tags)
 	}
+
+	// Vue d'un tag : tous dossiers, sauf la corbeille.
+	sent := f.srv.add("5", 30*time.Minute, "envoyé tagué")
+	f.srv.messages[sent].Tags = "64"
+	f.srv.addFolder("3", "1", "Trash")
+	trashed := f.srv.add("3", 10*time.Minute, "corbeille taguée")
+	f.srv.messages[trashed].Tags = "64"
+	f.run(t)
+	th, err := LoadTagHeaders(context.Background(), f.engine.Mailbox, f.engine.Vault, "64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(th) != 2 || th[0].ID != sent || th[0].Subject != "envoyé tagué" || th[1].ID != tagged {
+		t.Fatalf("tag 64 = %+v", th)
+	}
 }

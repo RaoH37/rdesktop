@@ -127,3 +127,37 @@ func TestMessages(t *testing.T) {
 		t.Fatalf("restants = %v", got)
 	}
 }
+
+func TestListTaggedMessages(t *testing.T) {
+	ctx := context.Background()
+	m := openTestMailbox(t)
+	if err := m.UpsertMessages(ctx, []Message{
+		{ID: "100", FolderID: "2", Date: 1, Tags: "64"},
+		{ID: "101", FolderID: "257", Date: 3, Tags: "65,64"},
+		{ID: "102", FolderID: "2", Date: 2, Tags: "640"}, // autre tag : 64 ne doit pas le trouver
+		{ID: "103", FolderID: TrashFolderID, Date: 4, Tags: "64"},
+		{ID: "104", FolderID: "2", Date: 5},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ids := func(ms []Message, err error) []string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, x := range ms {
+			out = append(out, x.ID)
+		}
+		return out
+	}
+	if got := ids(m.ListTaggedMessages(ctx, "64", TrashFolderID, SpamFolderID)); !slices.Equal(got, []string{"101", "100"}) {
+		t.Fatalf("tag 64 = %v", got)
+	}
+	if got := ids(m.ListTaggedMessages(ctx, "64")); !slices.Equal(got, []string{"103", "101", "100"}) {
+		t.Fatalf("tag 64 avec corbeille = %v", got)
+	}
+	if got := ids(m.ListTaggedMessages(ctx, "6%")); len(got) != 0 {
+		t.Fatalf("joker LIKE interprété : %v", got)
+	}
+}

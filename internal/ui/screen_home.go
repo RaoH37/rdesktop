@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"image/color"
+	"slices"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -42,7 +43,8 @@ type homeScreen struct {
 	folderRows  []*folderRow      // lignes créées par l'arbre (cibles du glisser-déposer)
 	drag        *messageDrag      // glisser d'un message en cours, sinon nil
 	dropID      string            // dossier surligné pendant le glisser
-	folderID    string            // dossier affiché
+	folderID    string            // dossier affiché ("" pendant la vue d'un tag)
+	tagID       string            // tag affiché (clic sur un tag), "" : vue d'un dossier
 	syncing     string            // dossier en cours de synchronisation (indicateur dans l'arbre)
 	reader      fyne.CanvasObject // lecture d'un message (colonne de droite)
 	info        *folderInfo       // vue d'un dossier (double-clic), à la place de reader
@@ -378,8 +380,8 @@ func (h *homeScreen) reload() {
 		if h.info.root.Visible() && !h.info.show(h.info.folderID) {
 			h.showReader() // dossier disparu
 		}
-		if _, ok := h.folders.byID[h.folderID]; ok {
-			h.loadHeaders()
+		if _, ok := h.folders.byID[h.folderID]; ok || h.tagID != "" {
+			h.loadHeaders() // tag disparu : voir reloadTags
 			return
 		}
 		// Premier affichage, ou dossier disparu : Réception par défaut.
@@ -402,6 +404,17 @@ func (h *homeScreen) reloadTags() {
 		sortTags(tags)
 		h.tags = tags
 		h.tagList.Refresh()
+		if h.tagID != "" {
+			// Le tag affiché garde sa sélection (sa position a pu changer) ;
+			// supprimé : retour à la Réception.
+			if i := slices.IndexFunc(tags, func(t appsync.Tag) bool { return t.ID == h.tagID }); i >= 0 {
+				h.tagList.Select(i)
+			} else {
+				h.tagID = ""
+				h.tagList.UnselectAll()
+				h.tree.Select("2")
+			}
+		}
 		h.tagColors = tagColors(tags)
 		h.list.Refresh() // fond des messages tagués
 	})
@@ -411,6 +424,10 @@ func (h *homeScreen) openFolder(id widget.TreeNodeID) {
 	if id == h.folderID {
 		return
 	}
+	if h.tagID != "" {
+		h.tagID = ""
+		h.tagList.UnselectAll()
+	}
 	h.folderID, h.keepIndex = id, -1
 	h.sel.only("")
 	h.preview.clear()
@@ -418,11 +435,32 @@ func (h *homeScreen) openFolder(id widget.TreeNodeID) {
 	h.loadHeaders()
 }
 
+// openTag affiche les messages qui portent le tag id (tous dossiers, hors
+// corbeille et spam) ; aucun dossier n'est alors sélectionné.
+func (h *homeScreen) openTag(id string) {
+	if id == h.tagID {
+		return
+	}
+	h.tree.UnselectAll()
+	h.folderID, h.tagID, h.keepIndex = "", id, -1
+	h.sel.only("")
+	h.showReader()
+	h.preview.clear()
+	h.actions.update(nil)
+	h.loadHeaders()
+}
+
+// loadHeaders lit les messages du dossier ou du tag affiché.
 func (h *homeScreen) loadHeaders() {
 	h.loadGen++
-	gen, sess, folderID := h.loadGen, h.sess, h.folderID
+	gen, sess, folderID, tagID := h.loadGen, h.sess, h.folderID, h.tagID
 	background(30*time.Second,
-		func(ctx context.Context) ([]appsync.Header, error) { return sess.Headers(ctx, folderID) },
+		func(ctx context.Context) ([]appsync.Header, error) {
+			if tagID != "" {
+				return sess.TagHeaders(ctx, tagID)
+			}
+			return sess.Headers(ctx, folderID)
+		},
 		func(hs []appsync.Header, err error) {
 			if h.c.sess != sess || gen != h.loadGen {
 				return
@@ -442,6 +480,9 @@ func (h *homeScreen) showHeaders(hs []appsync.Header) {
 		h.empty.Hide()
 	case len(h.folders.byID) == 0:
 		h.empty.SetText("Synchronisation en cours…")
+		h.empty.Show()
+	case h.tagID != "":
+		h.empty.SetText("Aucun message avec ce tag")
 		h.empty.Show()
 	default:
 		h.empty.SetText("Aucun message")

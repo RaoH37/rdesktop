@@ -77,17 +77,20 @@ func sortTags(tags []appsync.Tag) {
 	})
 }
 
-// tagRow : ligne d'un tag. Clic droit : onMenu.
+// tagRow : ligne d'un tag. Clic : onTap ; clic droit : onMenu.
+// Le clic gauche doit être géré ici : le pilote de Fyne envoie le clic à l'objet le plus haut
+// qui gère un clic (gauche ou droit) ; la ligne de la liste, en dessous, ne le recevrait pas.
 type tagRow struct {
 	widget.BaseWidget
 	index  int
+	onTap  func(index int)
 	onMenu func(index int, pos fyne.Position)
 	icon   *widget.Icon
 	name   *widget.Label
 }
 
-func newTagRow(onMenu func(index int, pos fyne.Position)) *tagRow {
-	r := &tagRow{onMenu: onMenu, icon: widget.NewIcon(tagIcon), name: widget.NewLabel("")}
+func newTagRow(onTap func(index int), onMenu func(index int, pos fyne.Position)) *tagRow {
+	r := &tagRow{onTap: onTap, onMenu: onMenu, icon: widget.NewIcon(tagIcon), name: widget.NewLabel("")}
 	r.name.Truncation = fyne.TextTruncateEllipsis
 	r.ExtendBaseWidget(r)
 	return r
@@ -97,6 +100,12 @@ func (r *tagRow) set(index int, t appsync.Tag) {
 	r.index = index
 	r.name.SetText(t.Name)
 	r.icon.SetResource(coloredTagIcon(t.Color))
+}
+
+func (r *tagRow) Tapped(*fyne.PointEvent) {
+	if r.onTap != nil {
+		r.onTap(r.index)
+	}
 }
 
 func (r *tagRow) TappedSecondary(ev *fyne.PointEvent) {
@@ -113,16 +122,33 @@ func (r *tagRow) CreateRenderer() fyne.WidgetRenderer {
 func (h *homeScreen) newTagSection() fyne.CanvasObject {
 	h.tagList = widget.NewList(
 		func() int { return len(h.tags) },
-		func() fyne.CanvasObject { return newTagRow(h.tagMenu) },
+		func() fyne.CanvasObject { return newTagRow(h.selectTag, h.tagMenu) },
 		func(i widget.ListItemID, o fyne.CanvasObject) { o.(*tagRow).set(i, h.tags[i]) },
 	)
-	// Pas de sélection : un clic sur un tag ne fait rien pour l'instant.
-	h.tagList.OnSelected = func(widget.ListItemID) { h.tagList.UnselectAll() }
+	// Clic sur un tag : la liste des messages affiche ceux qui le portent.
+	h.tagList.OnSelected = func(i widget.ListItemID) {
+		if i < len(h.tags) {
+			h.openTag(h.tags[i].ID)
+		}
+	}
 	header := newSectionHeader(tagIcon, "Tags", func(pos fyne.Position) {
 		menu := fyne.NewMenu("", fyne.NewMenuItem("Ajouter un tag…", func() { h.askTag(nil) }))
 		widget.ShowPopUpMenuAtPosition(menu, h.c.win.Canvas(), pos)
 	})
 	return container.NewBorder(header, nil, nil, nil, h.tagList)
+}
+
+// selectTag : clic sur la ligne d'un tag. Un tag déjà sélectionné est rouvert
+// (List.Select ne rappelle pas OnSelected pour l'élément déjà sélectionné).
+func (h *homeScreen) selectTag(index int) {
+	if index >= len(h.tags) {
+		return
+	}
+	if h.tagID == h.tags[index].ID {
+		h.openTag(h.tagID)
+		return
+	}
+	h.tagList.Select(index)
 }
 
 // tagMenu : clic droit sur un tag : le modifier (nom, couleur) ou le supprimer.

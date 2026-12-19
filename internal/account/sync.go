@@ -175,3 +175,9 @@ func (s *Session) PendingActions(ctx context.Context) (int, error) {
 func (s *Session) Headers(ctx context.Context, folderID string) ([]appsync.Header, error) {
 	return appsync.LoadHeaders(ctx, s.Mailbox, s.Vault, folderID)
 }
+
+// TagHeaders lit depuis la base locale les en-têtes des messages qui portent
+// le tag tagID (hors corbeille et spam).
+func (s *Session) TagHeaders(ctx context.Context, tagID string) ([]appsync.Header, error) {
+	return appsync.LoadTagHeaders(ctx, s.Mailbox, s.Vault, tagID)
+}

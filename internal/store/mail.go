@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
 
 // Folder est une ligne de la table folders. Name et Color sont chiffrés.
@@ -248,8 +249,32 @@ func scanMessage(rows *sql.Rows) (Message, error) {
 
 // ListMessages renvoie les messages d'un dossier, du plus récent au plus ancien.
 func (m *Mailbox) ListMessages(ctx context.Context, folderID string) ([]Message, error) {
-	rows, err := m.sql.QueryContext(ctx,
-		`SELECT `+messageColumns+` FROM messages WHERE folder_id = ? ORDER BY date DESC, id`, folderID)
+	return m.queryMessages(ctx, `WHERE folder_id = ? ORDER BY date DESC, id`, folderID)
+}
+
+// ListTaggedMessages renvoie les messages qui portent le tag tagID (colonne
+// tags : ID séparés par des virgules), hors des dossiers exclude, du plus
+// récent au plus ancien.
+func (m *Mailbox) ListTaggedMessages(ctx context.Context, tagID string, exclude ...string) ([]Message, error) {
+	where := `WHERE tags != '' AND (',' || tags || ',') LIKE ? ESCAPE '\'`
+	args := []any{"%," + escapeLike(tagID) + ",%"}
+	if len(exclude) > 0 {
+		where += ` AND folder_id NOT IN (?` + strings.Repeat(`, ?`, len(exclude)-1) + `)`
+		for _, f := range exclude {
+			args = append(args, f)
+		}
+	}
+	return m.queryMessages(ctx, where+` ORDER BY date DESC, id`, args...)
+}
+
+// escapeLike protège les caractères spéciaux de LIKE (ESCAPE '\').
+func escapeLike(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
+}
+
+// queryMessages : messages, avec la fin de requête where (paramétrée).
+func (m *Mailbox) queryMessages(ctx context.Context, where string, args ...any) ([]Message, error) {
+	rows, err := m.sql.QueryContext(ctx, `SELECT `+messageColumns+` FROM messages `+where, args...)
 	if err != nil {
 		return nil, err
 	}

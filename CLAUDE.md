@@ -124,6 +124,8 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
    (`store.QueueTagUpdate`/`QueueTagDelete`, entité `tag`, ops `rename`/`color`/`delete`, `TagActionRequest`) ;
    nom et couleur relus dans `tags` à l'envoi ; en attente, la lecture garde nom et couleur locaux et ne recrée
    pas un tag supprimé. Un nom déjà pris localement est refusé avant la mise en file.
+   Clic sur un tag : la liste montre ses messages, tous dossiers confondus sauf corbeille et spam
+   (`Session.TagHeaders` → `store.ListTaggedMessages`, ID de tags en clair dans `messages.tags`).
 3. Le moteur de sync (`internal/sync`, lancé par `Session.StartSync`, une passe toutes les N min,
    1 min après une erreur, ou sur `Session.SyncNow`) ; N = préférence `sync_interval` du compte
    (5 par défaut, 1 à 1440, Fichier > « Propriétés du compte… », `Session.SetSyncInterval`,
@@ -278,6 +280,9 @@ et la placer dans `testdata/`.
   Les callbacks de widgets tournent déjà sur le thread UI.
 - Pour étendre un widget, l'embarquer puis appeler `ExtendBaseWidget(self)` dans le constructeur.
 - Clic droit = `fyne.SecondaryTappable` → méthode **`TappedSecondary`**.
+- Un élément de `widget.List`/`widget.Tree` qui gère le clic droit reçoit aussi le clic gauche (le pilote choisit
+  l'objet le plus haut qui gère l'un ou l'autre) : lui donner un `Tapped` qui sélectionne, sinon le clic est perdu.
+  Le pilote de test ne se comporte pas ainsi : `test.TapCanvas` atteint la ligne de la liste et ne montre pas le défaut.
 - Pas de tooltip natif : utiliser `TooltipButton` (`internal/ui/tooltip.go`).
 - Pas de drag'n'drop entre widgets : `fyne.Draggable` + fantôme dans la couche `overlay` + test de la cible
   à la position absolue du pointeur (`internal/ui/dnd.go` pour la démo, `message_drag.go` pour les messages).
