@@ -525,3 +525,54 @@ func TestFetchBodyOnDemand(t *testing.T) {
 		t.Fatalf("message supprimé : %v", err)
 	}
 }
+
+func TestFolderReadOrder(t *testing.T) {
+	ids := []string{"10", "3", "257", "2", "zid:1", "6", "4", "5", "300"}
+	slices.SortStableFunc(ids, compareFolders)
+	want := []string{"2", "5", "6", "10", "257", "300", "3", "4", "zid:1"}
+	if !slices.Equal(ids, want) {
+		t.Fatalf("ordre = %v, attendu %v", ids, want)
+	}
+}
+
+// À la première synchronisation, l'UI voit les dossiers avant tout en-tête,
+// puis la Réception complète avant les autres dossiers.
+func TestOnChangeProgressive(t *testing.T) {
+	f := newFixture(t)
+	f.srv.addFolder("10", "1", "Projets") // "10" < "2" en ordre de texte
+	for i := range 3 {
+		f.srv.add("2", time.Duration(i+1)*time.Hour, fmt.Sprint("r", i))
+		f.srv.add("10", time.Duration(i+1)*time.Hour, fmt.Sprint("p", i))
+	}
+	f.engine.PageSize = 2
+	f.engine.BodyDays = 0
+	f.engine.NotifyEvery = time.Nanosecond
+
+	type snap struct{ folders, inbox, other int }
+	var snaps []snap
+	ctx := context.Background()
+	f.engine.OnChange = func() {
+		folders, err := f.engine.Mailbox.ListFolders(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inbox, _ := f.engine.Mailbox.CountMessages(ctx, "2")
+		other, _ := f.engine.Mailbox.CountMessages(ctx, "10")
+		snaps = append(snaps, snap{len(folders), inbox, other})
+	}
+	f.run(t)
+
+	if len(snaps) < 3 {
+		t.Fatalf("OnChange appelé %d fois : %+v", len(snaps), snaps)
+	}
+	if s := snaps[0]; s.folders != 3 || s.inbox != 0 || s.other != 0 {
+		t.Fatalf("premier OnChange = %+v, attendu les dossiers seuls", s)
+	}
+	inboxFirst := slices.ContainsFunc(snaps, func(s snap) bool { return s.inbox == 3 && s.other == 0 })
+	if !inboxFirst {
+		t.Fatalf("Réception pas lue en premier : %+v", snaps)
+	}
+	if s := snaps[len(snaps)-1]; s.inbox != 3 || s.other != 3 {
+		t.Fatalf("dernier OnChange = %+v", s)
+	}
+}

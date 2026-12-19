@@ -15,11 +15,18 @@
 //  4. synced_modseq du dossier = i4ms lu à l'étape 1 ;
 //  5. téléchargement des .eml des N derniers jours qui manquent.
 //
+// L'UI est prévenue (OnChange) dès que la liste des dossiers est enregistrée,
+// puis au fil des pages d'en-têtes et des .eml (au plus une fois par
+// NotifyEvery), et à la fin de la lecture : à la première synchronisation,
+// la Réception (lue en premier, voir folderPriority) s'affiche sans attendre
+// les autres dossiers.
+//
 // Le nom du package masque le "sync" de la stdlib : l'importer avec un alias,
 // par ex. `appsync "github.com/RaoH37/rdesktop/internal/sync"`.
 package sync
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -28,6 +35,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	stdsync "sync"
 	"time"
 
@@ -61,15 +71,23 @@ type Engine struct {
 	PageSize int              // 0 : carbonio.MaxPageSize
 	Now      func() time.Time // nil : time.Now
 	OnChange func()           // dossiers ou en-têtes modifiés dans la base
-	Log      *slog.Logger     // nil : aucun journal (métadonnées seulement, voir applog)
+	// NotifyEvery : délai minimal entre deux OnChange en cours de passe
+	// (chaque OnChange fait relire et déchiffrer le dossier affiché).
+	// 0 : DefaultNotifyEvery.
+	NotifyEvery time.Duration
+	Log         *slog.Logger // nil : aucun journal (métadonnées seulement, voir applog)
 
-	mu stdsync.Mutex // une passe à la fois
+	mu         stdsync.Mutex // une passe à la fois
+	lastNotify time.Time     // dernier OnChange (protégé par mu)
 
 	// remote est partagé entre la passe en cours et FetchBody.
 	remoteMu  stdsync.Mutex
 	remote    Remote
 	remoteGen int // incrémenté à chaque connexion
 }
+
+// DefaultNotifyEvery : voir Engine.NotifyEvery.
+const DefaultNotifyEvery = time.Second
 
 // Result résume une passe.
 type Result struct {
@@ -124,6 +142,7 @@ func (e *Engine) syncHeaders(ctx context.Context, res *Result) error {
 	}
 	e.removeBodies(removed)
 	res.Deleted += len(removed)
+	e.changed() // les dossiers s'affichent sans attendre les en-têtes
 	defer e.changed()
 
 	folders, err := e.Mailbox.ListFolders(ctx)
@@ -142,6 +161,7 @@ func (e *Engine) syncHeaders(ctx context.Context, res *Result) error {
 	}
 
 	// Étape 2 : ajouts et modifications, dans tous les dossiers d'abord.
+	slices.SortStableFunc(todo, func(a, b store.Folder) int { return compareFolders(a.ID, b.ID) })
 	for _, f := range todo {
 		query := carbonio.InFolderQuery(f.ID)
 		if f.SyncedModSeq > 0 {
@@ -216,6 +236,9 @@ func (e *Engine) reconcile(ctx context.Context, f store.Folder, res *Result) (de
 		return 0, err
 	}
 	e.removeBodies(gone)
+	if len(gone) > 0 {
+		e.changedSoon()
+	}
 
 	if missing > 0 {
 		updated, err := e.fetchHeaders(ctx, query)
@@ -251,6 +274,9 @@ func (e *Engine) fetchHeaders(ctx context.Context, query string) (int, error) {
 			return total, err
 		}
 		total += len(msgs)
+		if len(msgs) > 0 {
+			e.changedSoon()
+		}
 		offset += len(page.Messages)
 		if !page.More || len(page.Messages) == 0 {
 			return total, nil
@@ -275,6 +301,7 @@ func (e *Engine) syncBodies(ctx context.Context, res *Result) error {
 		switch {
 		case err == nil:
 			res.Bodies++
+			e.changedSoon()
 		case errors.Is(err, carbonio.ErrNotFound):
 			// Supprimé entre-temps : la prochaine passe le retirera.
 		case ctx.Err() != nil, errors.Is(err, carbonio.ErrUnreachable), errors.Is(err, carbonio.ErrAuthExpired):
@@ -444,10 +471,57 @@ func (e *Engine) logPass(res Result, err error, d time.Duration) {
 	}
 }
 
+// changed prévient l'UI que la base a changé (appelé pendant une passe).
 func (e *Engine) changed() {
+	e.lastNotify = time.Now()
 	if e.OnChange != nil {
 		e.OnChange()
 	}
+}
+
+// changedSoon : comme changed, mais au plus une fois par NotifyEvery. Les
+// changements tus seront signalés par un appel suivant ou par le changed de
+// fin de lecture.
+func (e *Engine) changedSoon() {
+	every := e.NotifyEvery
+	if every <= 0 {
+		every = DefaultNotifyEvery
+	}
+	if time.Since(e.lastNotify) >= every {
+		e.changed()
+	}
+}
+
+// compareFolders ordonne la lecture des dossiers (voir folderPriority), puis
+// par ID numérique.
+func compareFolders(a, b string) int {
+	if c := cmp.Compare(folderPriority(a), folderPriority(b)); c != 0 {
+		return c
+	}
+	na, errA := strconv.Atoi(a)
+	nb, errB := strconv.Atoi(b)
+	if errA == nil && errB == nil {
+		return cmp.Compare(na, nb)
+	}
+	return strings.Compare(a, b)
+}
+
+// folderPriority : Réception d'abord, puis Envoyés et Brouillons, puis les
+// autres dossiers (ceux de l'utilisateur), Corbeille et Spam ensuite, et les
+// ID non numériques (dossiers partagés « zid:id ») en dernier.
+func folderPriority(id string) int {
+	switch id {
+	case "2":
+		return 0
+	case "5", "6":
+		return 1
+	case "3", "4":
+		return 3
+	}
+	if _, err := strconv.Atoi(id); err != nil {
+		return 4
+	}
+	return 2
 }
 
 // emlPath : chemin du .eml chiffré d'un message. Les ID qui ne sont pas de
