@@ -48,7 +48,7 @@ func newService(t *testing.T) (*Service, *fakeAuth) {
 
 var alice = NewAccount{
 	Email: "alice@example.test", Password: "pw1",
-	SOAPURL: "https://mail.example.test/service/soap",
+	Server: "mail.example.test",
 }
 
 func create(t *testing.T, s *Service, in NewAccount) *Session {
@@ -61,12 +61,33 @@ func create(t *testing.T, s *Service, in NewAccount) *Session {
 	return sess
 }
 
-func TestDefaultSOAPURL(t *testing.T) {
-	if got := DefaultSOAPURL(" alice@example.test "); got != "https://example.test/service/soap" {
-		t.Fatalf("DefaultSOAPURL = %q", got)
+func TestDefaultServer(t *testing.T) {
+	if got := DefaultServer(" alice@example.test "); got != "example.test" {
+		t.Fatalf("DefaultServer = %q", got)
 	}
-	if got := DefaultSOAPURL("pas-un-email"); got != "" {
-		t.Fatalf("DefaultSOAPURL = %q", got)
+	if got := DefaultServer("pas-un-email"); got != "" {
+		t.Fatalf("DefaultServer = %q", got)
+	}
+}
+
+func TestSOAPURLForServer(t *testing.T) {
+	const want = "https://mail.example.test/service/soap"
+	for _, in := range []string{
+		"mail.example.test", " Mail.Example.Test ", "mail.example.test/",
+		"https://mail.example.test", "http://mail.example.test",
+		"https://mail.example.test/service/soap", "https://mail.example.test/carbonio/",
+	} {
+		if got, err := SOAPURLForServer(in); err != nil || got != want {
+			t.Errorf("%q : %q %v, attendu %q", in, got, err, want)
+		}
+	}
+	if got, _ := SOAPURLForServer("mail.example.test:8443"); got != "https://mail.example.test:8443/service/soap" {
+		t.Errorf("port : %q", got)
+	}
+	for _, in := range []string{"", "   ", "ftp://mail.example.test", "https://", "alice@mail.example.test", "mail example.test", ":8443"} {
+		if got, err := SOAPURLForServer(in); !errors.Is(err, ErrInvalidInput) {
+			t.Errorf("%q accepté : %q", in, got)
+		}
 	}
 }
 
@@ -74,10 +95,10 @@ func TestCreateValidation(t *testing.T) {
 	s, auth := newService(t)
 	ctx := context.Background()
 	for name, in := range map[string]NewAccount{
-		"email":        {Email: "alice", Password: "x", SOAPURL: alice.SOAPURL},
-		"email + nom":  {Email: "Alice <alice@example.test>", Password: "x", SOAPURL: alice.SOAPURL},
-		"mot de passe": {Email: alice.Email, SOAPURL: alice.SOAPURL},
-		"url":          {Email: alice.Email, Password: "x", SOAPURL: "ftp://x"},
+		"email":        {Email: "alice", Password: "x", Server: alice.Server},
+		"email + nom":  {Email: "Alice <alice@example.test>", Password: "x", Server: alice.Server},
+		"mot de passe": {Email: alice.Email, Server: alice.Server},
+		"url":          {Email: alice.Email, Password: "x", Server: "ftp://x"},
 	} {
 		if _, err := s.Create(ctx, in); !errors.Is(err, ErrInvalidInput) {
 			t.Errorf("%s : err = %v", name, err)

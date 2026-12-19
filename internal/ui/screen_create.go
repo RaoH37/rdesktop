@@ -20,21 +20,24 @@ func (c *controller) showCreate(cancel func()) {
 	email := widget.NewEntry()
 	email.SetPlaceHolder("prenom.nom@exemple.fr")
 	password := widget.NewPasswordEntry()
-	soapURL := widget.NewEntry()
-	soapURL.SetPlaceHolder("https://serveur/service/soap")
+	// Nom du serveur seulement : l'adresse complète (https, /service/soap)
+	// est construite par account.SOAPURLForServer.
+	server := widget.NewEntry()
+	server.SetPlaceHolder("mail.exemple.fr")
 
-	// L'URL suit l'email tant que l'utilisateur ne l'a pas modifiée.
-	urlEdited, settingURL := false, false
-	soapURL.OnChanged = func(string) {
-		if !settingURL {
-			urlEdited = true
+	// Le serveur suit le domaine de l'email tant que l'utilisateur ne l'a
+	// pas modifié.
+	serverEdited, settingServer := false, false
+	server.OnChanged = func(string) {
+		if !settingServer {
+			serverEdited = true
 		}
 	}
 	email.OnChanged = func(s string) {
-		if !urlEdited {
-			settingURL = true
-			soapURL.SetText(account.DefaultSOAPURL(s))
-			settingURL = false
+		if !serverEdited {
+			settingServer = true
+			server.SetText(account.DefaultServer(s))
+			settingServer = false
 		}
 	}
 
@@ -51,7 +54,7 @@ func (c *controller) showCreate(cancel func()) {
 	form := widget.NewForm(
 		widget.NewFormItem("Email", email),
 		widget.NewFormItem("Mot de passe", password),
-		widget.NewFormItem("Adresse du serveur", soapURL),
+		widget.NewFormItem("Adresse du serveur", server),
 		widget.NewFormItem("Dossier des mails", container.NewBorder(nil, nil, nil, browse, mailDir)),
 	)
 
@@ -59,7 +62,7 @@ func (c *controller) showCreate(cancel func()) {
 	activity := widget.NewActivity()
 
 	var submit *widget.Button
-	inputs := []fyne.Disableable{email, password, soapURL, mailDir, browse}
+	inputs := []fyne.Disableable{email, password, server, mailDir, browse}
 	setBusy := func(busy bool) {
 		for _, w := range inputs {
 			if busy {
@@ -83,7 +86,7 @@ func (c *controller) showCreate(cancel func()) {
 	// (account.DefaultBodyDays) ; il se règlera dans les propriétés du compte.
 	submit = widget.NewButton("Tester la connexion", func() {
 		in := account.NewAccount{
-			Email: email.Text, Password: password.Text, SOAPURL: soapURL.Text,
+			Email: email.Text, Password: password.Text, Server: server.Text,
 			MailRoot: strings.TrimSpace(mailDir.Text),
 		}
 		setBusy(true)

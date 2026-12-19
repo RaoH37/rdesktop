@@ -92,22 +92,42 @@ func (s *Service) List(ctx context.Context) ([]store.Account, error) {
 	return s.app.ListAccounts(ctx)
 }
 
-// DefaultSOAPURL propose une URL SOAP à partir du domaine de l'email.
-func DefaultSOAPURL(email string) string {
+// DefaultServer propose un serveur à partir du domaine de l'email.
+func DefaultServer(email string) string {
 	_, domain, ok := strings.Cut(strings.TrimSpace(email), "@")
-	if !ok || domain == "" {
+	if !ok {
 		return ""
 	}
-	return "https://" + domain + "/service/soap"
+	return domain
+}
+
+// SOAPURLForServer construit l'URL SOAP à partir de ce que l'utilisateur a
+// saisi comme serveur : un nom (« mail.exemple.fr », avec un port
+// éventuel) ou une adresse complète dont seul le serveur est gardé (adresse
+// du webmail, « …/service/soap »). Toujours en https : le mot de passe ne
+// doit pas circuler en clair, même si « http:// » a été tapé.
+func SOAPURLForServer(server string) (string, error) {
+	s := strings.TrimSpace(server)
+	if !strings.Contains(s, "://") {
+		s = "https://" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" ||
+		u.User != nil || u.Hostname() == "" || strings.ContainsAny(u.Host, " \t") {
+		return "", fmt.Errorf("%w : adresse du serveur incorrecte (ex. : mail.exemple.fr)", ErrInvalidInput)
+	}
+	return "https://" + strings.ToLower(u.Host) + "/service/soap", nil
 }
 
 // NewAccount regroupe la saisie du formulaire de création.
 type NewAccount struct {
 	Email    string
 	Password string
-	SOAPURL  string
+	Server   string // nom du serveur saisi, voir SOAPURLForServer
 	MailRoot string // "" = dossier par défaut
 	BodyDays int    // 0 = DefaultBodyDays
+
+	soapURL string // construite par validate
 }
 
 func (n *NewAccount) validate() error {
@@ -119,10 +139,8 @@ func (n *NewAccount) validate() error {
 	if n.Password == "" {
 		return fmt.Errorf("%w : mot de passe vide", ErrInvalidInput)
 	}
-	n.SOAPURL = strings.TrimSpace(n.SOAPURL)
-	u, err := url.Parse(n.SOAPURL)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-		return fmt.Errorf("%w : adresse du serveur incorrecte (https://serveur/service/soap)", ErrInvalidInput)
+	if n.soapURL, err = SOAPURLForServer(n.Server); err != nil {
+		return err
 	}
 	if n.BodyDays < 0 {
 		return fmt.Errorf("%w : nombre de jours négatif", ErrInvalidInput)
@@ -149,7 +167,7 @@ func (s *Service) Create(ctx context.Context, in NewAccount) (_ *Session, err er
 		}
 	}
 
-	token, err := s.auth.Login(ctx, in.SOAPURL, in.Email, in.Password)
+	token, err := s.auth.Login(ctx, in.soapURL, in.Email, in.Password)
 	if err != nil {
 		s.log().Warn("création de compte : identifiants non vérifiés", applog.Err(err))
 		return nil, err
@@ -192,7 +210,7 @@ func (s *Service) Create(ctx context.Context, in NewAccount) (_ *Session, err er
 
 	now := time.Now()
 	acc := store.Account{
-		ID: id, Email: in.Email, SOAPURL: in.SOAPURL, MailDir: mailDir,
+		ID: id, Email: in.Email, SOAPURL: in.soapURL, MailDir: mailDir,
 		KDFAlgo: env.KDF.Algo, KDFIter: env.KDF.Iterations, KDFSalt: env.KDF.Salt,
 		WrappedKey: env.WrappedKey, CreatedAt: now, LastUsedAt: now,
 	}

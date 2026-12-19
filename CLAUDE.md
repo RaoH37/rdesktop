@@ -70,6 +70,8 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
 
 - Au lancement : aucun compte → formulaire de création, sinon sélection du compte et saisie du mot de passe.
 - Création : les identifiants sont vérifiés en ligne. En cas d'échec, rien ne reste sur le disque.
+  L'utilisateur ne saisit que le nom du serveur (proposé d'après le domaine de l'email) ;
+  `account.SOAPURLForServer` construit `https://<serveur>/service/soap` (toujours https, chemin saisi ignoré).
 - Suppression : supprime seulement les dossiers nommés `<id>`, jamais le dossier choisi par l'utilisateur.
 
 ### Chiffrement (décisions de l'utilisateur, à ne pas remettre en cause sans lui)
