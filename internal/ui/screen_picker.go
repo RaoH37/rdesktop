@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -102,18 +103,7 @@ func (c *controller) showPicker(accounts []store.Account) {
 
 	remove := widget.NewButton("Supprimer…", func() {
 		acc := byEmail[choice.Selected]
-		dialog.ShowConfirm("Supprimer le compte",
-			"Supprimer "+acc.Email+" de cet ordinateur ?\n\n"+
-				"Les mails téléchargés seront effacés. Le compte sur le serveur n'est pas modifié.",
-			func(ok bool) {
-				if !ok {
-					return
-				}
-				if err := c.svc.Delete(context.Background(), acc.ID); err != nil {
-					dialog.ShowError(err, c.win)
-				}
-				c.showStart()
-			}, c.win)
+		c.confirmDelete(acc.Email, 0, func() { c.deleteAccount(acc.ID) })
 	})
 	remove.Importance = widget.DangerImportance
 
@@ -129,4 +119,39 @@ func (c *controller) showPicker(accounts []store.Account) {
 		container.NewHBox(add, remove),
 	))
 	c.win.Canvas().Focus(password)
+}
+
+// confirmDelete demande confirmation avant de supprimer un compte de cet
+// ordinateur. pending : actions pas encore envoyées, qui seront perdues.
+func (c *controller) confirmDelete(email string, pending int, onOK func()) {
+	msg := "Supprimer " + email + " de cet ordinateur ?\n\n" +
+		"Les mails téléchargés seront effacés. Le compte sur le serveur n'est pas modifié."
+	if pending > 0 {
+		msg += fmt.Sprintf("\n\n%d modification(s) pas encore envoyée(s) au serveur seront perdues.", pending)
+	}
+	d := dialog.NewConfirm("Supprimer le compte", msg, func(ok bool) {
+		if ok {
+			onOK()
+		}
+	}, c.win)
+	d.SetConfirmText("Supprimer")
+	d.SetConfirmImportance(widget.DangerImportance)
+	d.Show()
+}
+
+// deleteAccount ferme le compte s'il est ouvert, le supprime (en tâche de
+// fond : effacer les mails peut être long), puis revient au démarrage.
+func (c *controller) deleteAccount(id string) {
+	if c.sess != nil && c.sess.Account.ID == id {
+		c.closeSession()
+	}
+	c.setScreen(card(460, widget.NewLabelWithStyle("Suppression du compte…", fyne.TextAlignCenter, fyne.TextStyle{Italic: true})))
+	background(2*time.Minute,
+		func(ctx context.Context) (struct{}, error) { return struct{}{}, c.svc.Delete(ctx, id) },
+		func(_ struct{}, err error) {
+			c.showStart()
+			if err != nil {
+				dialog.ShowInformation("Suppression du compte", userMessage(err), c.win)
+			}
+		})
 }

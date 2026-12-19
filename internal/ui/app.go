@@ -68,7 +68,8 @@ func (c *controller) showStart() {
 //   - Synchroniser, Diagnostic… : sur l'écran principal ;
 //   - Ajouter un nouveau compte… : s'il existe déjà un compte (sinon le
 //     formulaire d'ajout est affiché) ;
-//   - Changer de compte : compte ouvert et au moins un autre compte.
+//   - Changer de compte : compte ouvert et au moins un autre compte ;
+//   - Supprimer ce compte… : sur l'écran principal.
 func (c *controller) updateMenu(accounts int) {
 	file := fyne.NewMenu("Fichier")
 	add := func(items ...*fyne.MenuItem) { file.Items = append(file.Items, items...) }
@@ -82,6 +83,9 @@ func (c *controller) updateMenu(accounts int) {
 	}
 	if accounts > 1 && c.sess != nil {
 		add(fyne.NewMenuItem("Changer de compte", c.switchAccount))
+	}
+	if h := c.home; h != nil {
+		add(fyne.NewMenuItemSeparator(), fyne.NewMenuItem("Supprimer ce compte…", h.deleteAccount))
 	}
 	// Fyne ajoute « Quitter » au premier menu : « Fichier » n'est jamais vide.
 	c.win.SetMainMenu(fyne.NewMainMenu(file,

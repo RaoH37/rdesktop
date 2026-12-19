@@ -122,6 +122,18 @@ func (c *controller) buildHome() *homeScreen {
 	return h
 }
 
+// deleteAccount : action « Supprimer ce compte… » du menu. Les actions en
+// attente d'envoi sont signalées dans la confirmation.
+func (h *homeScreen) deleteAccount() {
+	sess := h.sess
+	background(10*time.Second, sess.PendingActions, func(pending int, err error) {
+		if h.c.sess != sess {
+			return
+		}
+		h.c.confirmDelete(sess.Account.Email, pending, func() { h.c.deleteAccount(sess.Account.ID) })
+	})
+}
+
 // syncNow : action « Synchroniser » du menu.
 func (h *homeScreen) syncNow() {
 	h.asking = false

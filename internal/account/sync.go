@@ -104,6 +104,12 @@ func (s *Session) Folders(ctx context.Context) ([]appsync.Folder, error) {
 	return appsync.LoadFolders(ctx, s.Mailbox, s.Vault)
 }
 
+// PendingActions : nombre d'actions locales pas encore envoyées au serveur
+// (perdues si le compte est supprimé).
+func (s *Session) PendingActions(ctx context.Context) (int, error) {
+	return s.Mailbox.CountPendingActions(ctx)
+}
+
 // Headers renvoie les en-têtes d'un dossier de la base locale, déchiffrés,
 // du plus récent au plus ancien.
 func (s *Session) Headers(ctx context.Context, folderID string) ([]appsync.Header, error) {
