@@ -17,6 +17,7 @@ import (
 	"fyne.io/fyne/v2/app"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/RaoH37/rdesktop/internal/account"
@@ -189,6 +190,90 @@ func card(width float32, content ...fyne.CanvasObject) fyne.CanvasObject {
 	box := container.New(&fixedWidth{width: width}, container.NewVBox(content...))
 	return container.NewCenter(box)
 }
+
+// evenCard : comme card, avec le même écart visible entre les éléments
+// (voir evenColumn).
+func evenCard(width float32, content ...fyne.CanvasObject) fyne.CanvasObject {
+	box := container.New(&fixedWidth{width: width}, container.New(&evenColumn{gap: evenGap}, content...))
+	return container.NewCenter(box)
+}
+
+// evenGap : écart visible entre deux éléments d'un evenCard.
+const evenGap = 14
+
+// evenColumn : colonne dont les éléments visibles sont séparés par le même
+// écart visible. Un widget.Label entoure son texte d'une marge intérieure :
+// elle est déduite de l'écart, pour que l'espace entre deux textes soit le
+// même qu'entre deux champs ou boutons (dont le bord est visible).
+type evenColumn struct{ gap float32 }
+
+func (e *evenColumn) MinSize(objs []fyne.CanvasObject) fyne.Size {
+	var size fyne.Size
+	var prev fyne.CanvasObject
+	for _, o := range objs {
+		if !o.Visible() {
+			continue
+		}
+		m := o.MinSize()
+		size.Width = max(size.Width, m.Width)
+		if prev != nil {
+			size.Height += e.space(prev, o)
+		}
+		size.Height += m.Height
+		prev = o
+	}
+	return size
+}
+
+func (e *evenColumn) Layout(objs []fyne.CanvasObject, size fyne.Size) {
+	y := float32(0)
+	var prev fyne.CanvasObject
+	for _, o := range objs {
+		if !o.Visible() {
+			continue
+		}
+		if prev != nil {
+			y += e.space(prev, o)
+		}
+		h := o.MinSize().Height
+		o.Move(fyne.NewPos(0, y))
+		o.Resize(fyne.NewSize(size.Width, h))
+		y += h
+		prev = o
+	}
+}
+
+// space : écart à mettre entre a et b pour un écart visible de e.gap.
+func (e *evenColumn) space(a, b fyne.CanvasObject) float32 {
+	return e.gap - textPadding(a) - textPadding(b)
+}
+
+// textPadding : marge intérieure verticale autour d'un texte sans bord
+// visible (widget.Label, bouton LowImportance), 0 sinon ; mesurée :
+// (hauteur de l'élément - hauteur du texte) / 2.
+func textPadding(o fyne.CanvasObject) float32 {
+	var name fyne.ThemeSizeName
+	var style fyne.TextStyle
+	switch w := o.(type) {
+	case *widget.Label:
+		name, style = w.SizeName, w.TextStyle
+	case *widget.Button:
+		if w.Importance != widget.LowImportance || w.Icon != nil {
+			return 0
+		}
+		style = fyne.TextStyle{Bold: true}
+	default:
+		return 0
+	}
+	if name == "" {
+		name = theme.SizeNameText
+	}
+	th := fyne.CurrentApp().Settings().Theme()
+	t := fyne.MeasureText("A", th.Size(name), style)
+	return max(0, (o.MinSize().Height-t.Height)/2)
+}
+
+var _ fyne.Layout = (*evenColumn)(nil)
 
 // fixedWidth : layout qui impose une largeur à son contenu.
 type fixedWidth struct{ width float32 }

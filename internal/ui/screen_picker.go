@@ -4,33 +4,62 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/RaoH37/rdesktop/internal/account"
 	"github.com/RaoH37/rdesktop/internal/store"
 )
 
-// showPicker affiche la sélection d'un compte existant et la saisie du mot de passe.
+// showPicker affiche les comptes en tuiles, puis une tuile « Ajouter un
+// compte ». Un clic sur un compte ouvre son écran de connexion (showLogin).
 func (c *controller) showPicker(accounts []store.Account) {
-	emails := make([]string, len(accounts))
-	byEmail := make(map[string]store.Account, len(accounts))
-	for i, a := range accounts {
-		emails[i] = a.Email
-		byEmail[a.Email] = a
+	tiles := make([]fyne.CanvasObject, 0, len(accounts)+1)
+	for _, acc := range accounts { // du plus récemment utilisé au plus ancien
+		tiles = append(tiles, newTile(theme.AccountIcon(), acc.Email, serverHost(acc.SOAPURL),
+			func() { c.showLogin(acc) }))
 	}
+	tiles = append(tiles, newTile(theme.ContentAddIcon(), "Ajouter un compte", "",
+		func() { c.showCreate(c.showStart) }))
 
-	choice := widget.NewRadioGroup(emails, nil)
-	choice.Required = true
-	choice.SetSelected(emails[0]) // le plus récemment utilisé
+	title := widget.NewLabelWithStyle("Choisir un compte", fyne.TextAlignCenter, fyne.TextStyle{Bold: true})
+	title.SizeName = theme.SizeNameSubHeadingText
+	grid := container.NewGridWithColumns(min(len(tiles), tileColumns), tiles...)
+	c.setScreen(container.NewCenter(container.NewVBox(title, grid)))
+}
 
+// tileColumns : tuiles par ligne au plus.
+const tileColumns = 3
+
+// serverHost : nom du serveur d'une URL SOAP, affiché sous l'adresse.
+func serverHost(soapURL string) string {
+	if u, err := url.Parse(soapURL); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return soapURL
+}
+
+// showLogin : connexion à un compte (mot de passe), ou suppression du compte.
+func (c *controller) showLogin(acc store.Account) {
 	password := widget.NewPasswordEntry()
 	password.SetPlaceHolder("Mot de passe")
+	// Message d'état : affiché seulement quand il a un texte (pas de ligne
+	// vide entre le champ et le bouton).
 	status := widget.NewLabelWithStyle("", fyne.TextAlignCenter, fyne.TextStyle{})
+	status.Hide()
+	var screen fyne.CanvasObject
+	syncStatus := func() {
+		status.Hidden = status.Text == ""
+		if screen != nil {
+			screen.Refresh()
+		}
+	}
 	activity := widget.NewActivity()
 	activity.Hide()
 
@@ -40,9 +69,9 @@ func (c *controller) showPicker(accounts []store.Account) {
 	changed.Importance = widget.LowImportance
 	changed.Hide()
 
-	var open *widget.Button
+	var open, back, remove *widget.Button
 	setBusy := func(busy bool) {
-		for _, w := range []fyne.Disableable{choice, password, open, changed} {
+		for _, w := range []fyne.Disableable{password, open, changed, back, remove} {
 			if busy {
 				w.Disable()
 			} else {
@@ -64,6 +93,7 @@ func (c *controller) showPicker(accounts []store.Account) {
 			if errors.Is(err, account.ErrWrongPassword) {
 				changed.Show()
 			}
+			syncStatus()
 			return
 		}
 		c.sess = sess
@@ -71,9 +101,10 @@ func (c *controller) showPicker(accounts []store.Account) {
 	}
 
 	open = widget.NewButton("Se connecter", func() {
-		acc, pw := byEmail[choice.Selected], password.Text
+		pw := password.Text
 		setBusy(true)
 		status.SetText("Déverrouillage…")
+		syncStatus()
 		// Hors ligne : aucune requête réseau ici, voir showHome pour la connexion.
 		background(10*time.Second,
 			func(ctx context.Context) (*account.Session, error) { return c.svc.Unlock(ctx, acc.ID, pw) },
@@ -83,7 +114,7 @@ func (c *controller) showPicker(accounts []store.Account) {
 	password.OnSubmitted = func(string) { open.OnTapped() }
 
 	changed.OnTapped = func() {
-		acc, newPw := byEmail[choice.Selected], password.Text
+		newPw := password.Text
 		old := widget.NewPasswordEntry()
 		msg := widget.NewLabel("Le mot de passe saisi va être vérifié auprès du serveur.\n" +
 			"Saisissez l'ANCIEN mot de passe pour conserver les données locales.")
@@ -94,6 +125,7 @@ func (c *controller) showPicker(accounts []store.Account) {
 				}
 				setBusy(true)
 				status.SetText("Vérification auprès du serveur…")
+				syncStatus()
 				background(30*time.Second,
 					func(ctx context.Context) (*account.Session, error) {
 						return c.svc.Rekey(ctx, acc.ID, old.Text, newPw)
@@ -101,24 +133,31 @@ func (c *controller) showPicker(accounts []store.Account) {
 			}, c.win)
 	}
 
-	remove := widget.NewButton("Supprimer…", func() {
-		acc := byEmail[choice.Selected]
+	back = widget.NewButtonWithIcon("Retour", theme.NavigateBackIcon(), c.showStart)
+	back.Importance = widget.LowImportance
+	remove = widget.NewButton("Supprimer le compte…", func() {
 		c.confirmDelete(acc.Email, 0, func() { c.deleteAccount(acc.ID) })
 	})
 	remove.Importance = widget.DangerImportance
 
-	add := widget.NewButton("Ajouter un compte", func() { c.showCreate(c.showStart) })
+	email := widget.NewLabelWithStyle(acc.Email, fyne.TextAlignCenter, fyne.TextStyle{Bold: true})
+	email.SizeName = theme.SizeNameSubHeadingText
+	email.Truncation = fyne.TextTruncateEllipsis
+	host := widget.NewLabelWithStyle(serverHost(acc.SOAPURL), fyne.TextAlignCenter, fyne.TextStyle{})
+	host.Importance = widget.LowImportance
 
-	c.setScreen(card(460,
-		widget.NewLabelWithStyle("Choisir un compte", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		choice,
+	screen = evenCard(460,
+		container.NewCenter(widget.NewIcon(theme.AccountIcon())),
+		email,
+		host,
 		password,
 		status,
 		container.NewCenter(container.NewHBox(activity, open)),
 		changed,
 		widget.NewSeparator(),
-		container.NewHBox(add, remove),
-	))
+		container.NewBorder(nil, nil, back, remove),
+	)
+	c.setScreen(screen)
 	c.win.Canvas().Focus(password)
 }
 
