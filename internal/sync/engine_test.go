@@ -903,3 +903,19 @@ func TestTags(t *testing.T) {
 		t.Fatalf("tag créé localement sans le serveur : %+v", got)
 	}
 }
+
+// Tags d'un message : ID dans l'ordre du serveur, jusqu'à l'en-tête affiché.
+func TestHeaderTags(t *testing.T) {
+	f := newFixture(t)
+	tagged := f.srv.add("2", time.Hour, "tagué")
+	f.srv.messages[tagged].Tags = "65,64"
+	f.srv.add("2", 2*time.Hour, "sans tag")
+	f.run(t)
+	hs, err := LoadHeaders(context.Background(), f.engine.Mailbox, f.engine.Vault, "2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hs) != 2 || !slices.Equal(hs[0].Tags, []string{"65", "64"}) || hs[1].Tags != nil {
+		t.Fatalf("tags = %q / %q", hs[0].Tags, hs[1].Tags)
+	}
+}

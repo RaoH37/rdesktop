@@ -50,7 +50,8 @@ type Header struct {
 	Cc       []Address
 	Subject  string
 	Fragment string
-	HasBody  bool // .eml disponible hors ligne
+	HasBody  bool     // .eml disponible hors ligne
+	Tags     []string // ID des tags du message, dans l'ordre du serveur
 }
 
 // Unread, Flagged, HasAttachment, Replied, Draft, Forwarded, Urgent,
@@ -207,6 +208,9 @@ func sealMessage(v *vault.Vault, m carbonio.Message) (store.Message, error) {
 func openHeader(v *vault.Vault, m store.Message) (Header, error) {
 	h := Header{ID: m.ID, FolderID: m.FolderID, Date: time.UnixMilli(m.Date), Size: m.Size,
 		Flags: m.Flags, HasBody: m.HasBody()}
+	if m.Tags != "" {
+		h.Tags = strings.Split(m.Tags, ",")
+	}
 	var err error
 	if h.Subject, err = v.OpenString(m.Subject, messageAAD(m.ID, "subject")); err != nil {
 		return h, fmt.Errorf("message %s, objet: %w", m.ID, err)

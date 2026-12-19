@@ -3,6 +3,7 @@ package ui
 import (
 	"cmp"
 	"context"
+	"image/color"
 	"slices"
 	"strings"
 	"time"
@@ -33,6 +34,41 @@ func coloredTagIcon(c string) fyne.Resource {
 	}
 	return tagIcon
 }
+
+// tagColors : couleur de chaque tag, par ID ("" : tag sans couleur).
+func tagColors(tags []appsync.Tag) map[string]string {
+	m := make(map[string]string, len(tags))
+	for _, t := range tags {
+		m[t.ID] = t.Color
+	}
+	return m
+}
+
+// messageTagColor : couleur du premier tag du message (dans l'ordre du
+// serveur) ; les tags inconnus localement (supprimés) sont sautés. "" :
+// aucune couleur.
+func messageTagColor(tagIDs []string, colors map[string]string) string {
+	for _, id := range tagIDs {
+		if c, ok := colors[id]; ok {
+			return c
+		}
+	}
+	return ""
+}
+
+// tagBackground : fond d'une ligne de message taguée : la couleur du tag,
+// atténuée pour que le texte reste lisible (thème clair ou sombre).
+func tagBackground(c string) color.Color {
+	col, ok := parseFolderColor(c)
+	if !ok {
+		return color.Transparent
+	}
+	col.A = tagBackgroundAlpha
+	return col
+}
+
+// tagBackgroundAlpha : opacité du fond d'une ligne taguée.
+const tagBackgroundAlpha = 0x66
 
 // sortTags : tags par nom, sans tenir compte de la casse.
 func sortTags(tags []appsync.Tag) {

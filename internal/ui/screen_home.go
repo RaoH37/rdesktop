@@ -3,9 +3,11 @@ package ui
 import (
 	"context"
 	"errors"
+	"image/color"
 	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/theme"
@@ -32,7 +34,8 @@ type homeScreen struct {
 	actions     *messageActions
 	folders     folderTree
 	headers     []appsync.Header
-	tags        []appsync.Tag // triés par nom (sortTags)
+	tags        []appsync.Tag     // triés par nom (sortTags)
+	tagColors   map[string]string // couleur par ID de tag (fond des messages tagués)
 	tagList     *widget.List
 	folderID    string            // dossier affiché
 	syncing     string            // dossier en cours de synchronisation (indicateur dans l'arbre)
@@ -72,7 +75,10 @@ func (c *controller) buildHome() *homeScreen {
 	h.list = widget.NewList(
 		func() int { return len(h.headers) },
 		func() fyne.CanvasObject { return newMessageRow() },
-		func(i widget.ListItemID, o fyne.CanvasObject) { o.(*messageRow).set(h.headers[i], time.Now()) },
+		func(i widget.ListItemID, o fyne.CanvasObject) {
+			m := h.headers[i]
+			o.(*messageRow).set(m, time.Now(), messageTagColor(m.Tags, h.tagColors), m.ID == h.selected)
+		},
 	)
 	h.list.OnSelected = func(i widget.ListItemID) {
 		if i >= len(h.headers) {
@@ -82,6 +88,9 @@ func (c *controller) buildHome() *homeScreen {
 		h.showReader()
 		opened := m.ID != h.selected // et non simple décalage après rechargement
 		h.selected = m.ID
+		if opened {
+			h.list.Refresh() // contour de sélection des lignes taguées
+		}
 		h.actions.update(&m)
 		h.preview.open(h.sess, m)
 		if opened && m.Unread() { // lu à l'ouverture
@@ -355,6 +364,8 @@ func (h *homeScreen) reloadTags() {
 		sortTags(tags)
 		h.tags = tags
 		h.tagList.Refresh()
+		h.tagColors = tagColors(tags)
+		h.list.Refresh() // fond des messages tagués
 	})
 }
 
@@ -444,6 +455,7 @@ func (h *homeScreen) current() *appsync.Header {
 // puis objet). Gras et pastille pour les non lus.
 type messageRow struct {
 	widget.BaseWidget
+	bg                  *canvas.Rectangle // couleur du premier tag du message
 	from, subject, date *widget.Label
 	icons               [statusCount]*widget.Icon // états, à gauche de la date
 	iconBox, top        *fyne.Container
@@ -452,7 +464,9 @@ type messageRow struct {
 func newMessageRow() *messageRow {
 	// Date du modèle au plus large format : List dimensionne les lignes
 	// d'après le modèle.
-	r := &messageRow{from: widget.NewLabel(""), subject: widget.NewLabel(""), date: widget.NewLabel("00/00/0000")}
+	r := &messageRow{bg: canvas.NewRectangle(color.Transparent),
+		from: widget.NewLabel(""), subject: widget.NewLabel(""), date: widget.NewLabel("00/00/0000")}
+	r.bg.CornerRadius = theme.InputRadiusSize()
 	r.from.Truncation = fyne.TextTruncateEllipsis
 	r.subject.Truncation = fyne.TextTruncateEllipsis
 	for i := range r.icons {
@@ -469,10 +483,22 @@ func (r *messageRow) CreateRenderer() fyne.WidgetRenderer {
 		r.iconBox.Add(ic)
 	}
 	r.top = container.NewBorder(nil, nil, nil, container.NewHBox(r.iconBox, r.date), r.from)
-	return widget.NewSimpleRenderer(container.NewVBox(r.top, r.subject))
+	return widget.NewSimpleRenderer(container.NewStack(r.bg, container.NewVBox(r.top, r.subject)))
 }
 
-func (r *messageRow) set(h appsync.Header, now time.Time) {
+// set affiche le message h ; tagColor : couleur de son premier tag ("" :
+// aucune). Le fond coloré cache le surlignage de sélection de la liste :
+// une ligne taguée sélectionnée est entourée de la couleur d'accent.
+func (r *messageRow) set(h appsync.Header, now time.Time, tagColor string, selected bool) {
+	bg := tagBackground(tagColor)
+	var stroke color.Color = color.Transparent
+	if selected && tagColor != "" {
+		stroke = theme.Color(theme.ColorNamePrimary)
+	}
+	if bg != r.bg.FillColor || stroke != r.bg.StrokeColor {
+		r.bg.FillColor, r.bg.StrokeColor, r.bg.StrokeWidth = bg, stroke, 2
+		r.bg.Refresh()
+	}
 	from := listCorrespondent(h)
 	if h.Unread() {
 		from = "● " + from

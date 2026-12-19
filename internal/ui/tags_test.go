@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"image/color"
 	"slices"
 	"testing"
 
@@ -38,5 +39,29 @@ func TestTagRow(t *testing.T) {
 	r.set(0, appsync.Tag{ID: "65", Name: "Perso"})
 	if r.icon.Resource != tagIcon {
 		t.Fatal("tag sans couleur : icône colorée")
+	}
+}
+
+func TestMessageTagColor(t *testing.T) {
+	colors := tagColors([]appsync.Tag{{ID: "64", Color: "5"}, {ID: "65", Color: "#3366CC"}, {ID: "66"}})
+	for _, tc := range []struct {
+		ids  []string
+		want string
+	}{
+		{nil, ""},
+		{[]string{"65", "64"}, "#3366CC"}, // le premier tag
+		{[]string{"64", "65"}, "5"},
+		{[]string{"99", "64"}, "5"}, // tag inconnu (supprimé) sauté
+		{[]string{"66", "64"}, ""},  // premier tag sans couleur
+	} {
+		if got := messageTagColor(tc.ids, colors); got != tc.want {
+			t.Errorf("%v : %q, attendu %q", tc.ids, got, tc.want)
+		}
+	}
+	if c := tagBackground("#3366CC"); c != (color.NRGBA{R: 0x33, G: 0x66, B: 0xcc, A: tagBackgroundAlpha}) {
+		t.Fatalf("fond = %v", c)
+	}
+	if c := tagBackground(""); c != color.Transparent {
+		t.Fatalf("fond sans tag = %v", c)
 	}
 }
