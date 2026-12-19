@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/theme"
 )
 
 func TestIntervalLabel(t *testing.T) {
@@ -32,12 +33,25 @@ func TestIntervalOptions(t *testing.T) {
 func TestFolderRowSyncing(t *testing.T) {
 	test.NewTempApp(t)
 	r := newFolderRow()
-	r.set("Réception", true)
+	r.set("Réception", false, true)
 	if !r.activity.Visible() || r.name.Text != "Réception" {
 		t.Fatal("indicateur attendu pendant la synchronisation")
 	}
-	r.set("Réception", false)
+	r.set("Réception", false, false)
 	if r.activity.Visible() {
 		t.Fatal("indicateur visible après la synchronisation")
+	}
+}
+
+func TestFolderRowIcon(t *testing.T) {
+	test.NewTempApp(t)
+	r := newFolderRow()
+	r.set("Réception", true, false)
+	if r.icon.Resource.Name() != theme.FolderOpenIcon().Name() {
+		t.Fatalf("déplié : icône %q", r.icon.Resource.Name())
+	}
+	r.set("Réception", false, false)
+	if r.icon.Resource.Name() != theme.FolderIcon().Name() {
+		t.Fatalf("replié : icône %q", r.icon.Resource.Name())
 	}
 }

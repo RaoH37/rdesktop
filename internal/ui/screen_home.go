@@ -8,6 +8,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/RaoH37/rdesktop/internal/account"
@@ -55,10 +56,13 @@ func (c *controller) buildHome() *homeScreen {
 		func(id widget.TreeNodeID) bool { return id == "" || len(h.folders.children[id]) > 0 },
 		func(bool) fyne.CanvasObject { return newFolderRow() },
 		func(id widget.TreeNodeID, _ bool, o fyne.CanvasObject) {
-			o.(*folderRow).set(h.folders.label(id), id == h.syncing)
+			o.(*folderRow).set(h.folders.label(id), h.tree.IsBranchOpen(id), id == h.syncing)
 		},
 	)
 	h.tree.OnSelected = h.openFolder
+	// Icône dossier ouvert / fermé : la ligne est redessinée au dépliage.
+	h.tree.OnBranchOpened = func(id widget.TreeNodeID) { h.tree.RefreshItem(id) }
+	h.tree.OnBranchClosed = func(id widget.TreeNodeID) { h.tree.RefreshItem(id) }
 
 	h.list = widget.NewList(
 		func() int { return len(h.headers) },
@@ -138,24 +142,31 @@ func (h *homeScreen) setSyncing(folderID string) {
 	}
 }
 
-// folderRow : ligne de l'arbre des dossiers, nom puis indicateur de
+// folderRow : ligne de l'arbre des dossiers : icône (dossier ouvert si ses
+// sous-dossiers sont affichés, fermé sinon), nom, puis indicateur de
 // synchronisation (caché hors synchronisation du dossier).
 type folderRow struct {
 	widget.BaseWidget
+	icon     *widget.Icon
 	name     *widget.Label
 	activity *widget.Activity
 }
 
 func newFolderRow() *folderRow {
-	r := &folderRow{name: widget.NewLabel(""), activity: widget.NewActivity()}
+	r := &folderRow{icon: widget.NewIcon(theme.FolderIcon()), name: widget.NewLabel(""), activity: widget.NewActivity()}
 	r.name.Truncation = fyne.TextTruncateEllipsis
 	r.activity.Hide()
 	r.ExtendBaseWidget(r)
 	return r
 }
 
-func (r *folderRow) set(name string, syncing bool) {
+func (r *folderRow) set(name string, open, syncing bool) {
 	r.name.SetText(name)
+	if open {
+		r.icon.SetResource(theme.FolderOpenIcon())
+	} else {
+		r.icon.SetResource(theme.FolderIcon())
+	}
 	if syncing == r.activity.Visible() {
 		return
 	}
@@ -170,7 +181,7 @@ func (r *folderRow) set(name string, syncing bool) {
 }
 
 func (r *folderRow) CreateRenderer() fyne.WidgetRenderer {
-	return widget.NewSimpleRenderer(container.NewBorder(nil, nil, nil, r.activity, r.name))
+	return widget.NewSimpleRenderer(container.NewBorder(nil, nil, r.icon, r.activity, r.name))
 }
 
 // deleteAccount : action « Supprimer ce compte… » du menu. Les actions en
