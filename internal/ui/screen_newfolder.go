@@ -11,14 +11,18 @@ import (
 )
 
 // askSubfolder : petite fenêtre « Nouveau sous-dossier » (clic droit sur un
-// dossier). Elle reste ouverte en cas d'erreur (nom déjà pris, hors ligne…)
+// dossier), ou « Nouveau dossier » à la racine (clic droit sur le compte). Elle reste ouverte en cas d'erreur (nom déjà pris, hors ligne…)
 // pour pouvoir corriger ; une fois le dossier créé, il est sélectionné.
 func (h *homeScreen) askSubfolder(parentID string) {
 	c, sess := h.c, h.sess
 
 	name := widget.NewEntry()
 	name.SetPlaceHolder("Nom du dossier")
-	parent := widget.NewLabel("Dans « " + h.folders.name(parentID) + " »")
+	title, parentName := "Nouveau sous-dossier", h.folders.name(parentID)
+	if parentID == userRootID {
+		title, parentName = "Nouveau dossier", sess.Account.Email
+	}
+	parent := widget.NewLabel("Dans « " + parentName + " »")
 	parent.Truncation = fyne.TextTruncateEllipsis
 	status := widget.NewLabelWithStyle("", fyne.TextAlignCenter, fyne.TextStyle{})
 	status.Hide()
@@ -90,7 +94,7 @@ func (h *homeScreen) askSubfolder(parentID string) {
 		status,
 		container.NewCenter(container.NewHBox(activity, cancel, create)),
 	)
-	d = dialog.NewCustomWithoutButtons("Nouveau sous-dossier", content, c.win)
+	d = dialog.NewCustomWithoutButtons(title, content, c.win)
 	d.Resize(fyne.NewSize(380, 0))
 	d.Show()
 	c.win.Canvas().Focus(name)

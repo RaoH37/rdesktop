@@ -55,14 +55,22 @@ func (c *controller) buildHome() *homeScreen {
 	h.debugBanner = newDebugBanner()
 
 	h.tree = widget.NewTree(
-		func(id widget.TreeNodeID) []widget.TreeNodeID { return h.folders.children[id] },
-		func(id widget.TreeNodeID) bool { return id == "" || len(h.folders.children[id]) > 0 },
+		h.treeChildren,
+		func(id widget.TreeNodeID) bool {
+			return id == "" || id == userRootID || len(h.folders.children[id]) > 0
+		},
 		func(bool) fyne.CanvasObject { return newFolderRow(h.tapFolder, h.doubleTapFolder, h.folderMenu) },
 		func(id widget.TreeNodeID, _ bool, o fyne.CanvasObject) {
-			o.(*folderRow).set(id, h.folders.label(id), h.folders.color(id), h.tree.IsBranchOpen(id), id == h.syncing)
+			row := o.(*folderRow)
+			if id == userRootID {
+				row.setAccount(h.sess.Account.Email)
+				return
+			}
+			row.set(id, h.folders.label(id), h.folders.color(id), h.tree.IsBranchOpen(id), id == h.syncing)
 		},
 	)
 	h.tree.OnSelected = h.openFolder
+	h.tree.OpenBranch(userRootID)
 	// Icône dossier ouvert / fermé : la ligne est redessinée au dépliage.
 	h.tree.OnBranchOpened = func(id widget.TreeNodeID) { h.tree.RefreshItem(id) }
 	h.tree.OnBranchClosed = func(id widget.TreeNodeID) { h.tree.RefreshItem(id) }
@@ -134,9 +142,33 @@ func (c *controller) buildHome() *homeScreen {
 	return h
 }
 
+// userRootID : racine de la boîte dans Carbonio (USER_ROOT, ID fixe), parent
+// des dossiers de premier niveau. Elle apparaît en tête de l'arbre sous
+// l'adresse du compte.
+const userRootID = "1"
+
+// treeChildren : le compte en tête de l'arbre, puis ses dossiers.
+func (h *homeScreen) treeChildren(id widget.TreeNodeID) []widget.TreeNodeID {
+	switch id {
+	case "":
+		return []widget.TreeNodeID{userRootID}
+	case userRootID:
+		return h.folders.children[""]
+	}
+	return h.folders.children[id]
+}
+
 // tapFolder : simple clic sur un dossier (la ligne reçoit les clics, voir
 // folderRow) : l'ouvre et revient à la lecture des messages.
 func (h *homeScreen) tapFolder(id string) {
+	if id == userRootID { // le compte : déplier ou replier
+		if h.tree.IsBranchOpen(id) {
+			h.tree.CloseBranch(id)
+		} else {
+			h.tree.OpenBranch(id)
+		}
+		return
+	}
 	h.showReader()
 	h.tree.Select(id)
 }
@@ -144,6 +176,9 @@ func (h *homeScreen) tapFolder(id string) {
 // doubleTapFolder : double-clic sur un dossier : l'ouvre et affiche sa vue
 // à la place de la lecture des messages.
 func (h *homeScreen) doubleTapFolder(id string) {
+	if id == userRootID {
+		return
+	}
 	h.tree.Select(id)
 	if h.info.show(id) {
 		h.reader.Hide()
@@ -153,9 +188,11 @@ func (h *homeScreen) doubleTapFolder(id string) {
 
 // folderMenu : menu du clic droit sur un dossier.
 func (h *homeScreen) folderMenu(id string, pos fyne.Position) {
-	menu := fyne.NewMenu("",
-		fyne.NewMenuItem("Ajouter un sous-dossier…", func() { h.askSubfolder(id) }),
-	)
+	label := "Ajouter un sous-dossier…"
+	if id == userRootID {
+		label = "Ajouter un dossier…"
+	}
+	menu := fyne.NewMenu("", fyne.NewMenuItem(label, func() { h.askSubfolder(id) }))
 	widget.ShowPopUpMenuAtPosition(menu, h.c.win.Canvas(), pos)
 }
 
@@ -228,10 +265,25 @@ func (r *folderRow) DoubleTapped(*fyne.PointEvent) {
 	}
 }
 
+// setAccount : ligne du compte, en tête de l'arbre.
+func (r *folderRow) setAccount(email string) {
+	r.id = userRootID
+	r.icon.SetResource(theme.AccountIcon())
+	r.name.TextStyle = fyne.TextStyle{Bold: true}
+	r.name.SetText(email)
+	r.setSyncing(false)
+}
+
 func (r *folderRow) set(id, name, color string, open, syncing bool) {
 	r.id = id
+	r.name.TextStyle = fyne.TextStyle{}
 	r.name.SetText(name)
 	r.icon.SetResource(folderIcon(open, color))
+	r.setSyncing(syncing)
+}
+
+// setSyncing affiche ou cache l'indicateur de synchronisation.
+func (r *folderRow) setSyncing(syncing bool) {
 	if syncing == r.activity.Visible() {
 		return
 	}
@@ -321,6 +373,10 @@ func (h *homeScreen) reload() {
 }
 
 func (h *homeScreen) openFolder(id widget.TreeNodeID) {
+	if id == userRootID { // le compte n'est pas un dossier de messages
+		h.tree.Unselect(id)
+		return
+	}
 	if id == h.folderID {
 		return
 	}

@@ -57,3 +57,32 @@ func TestFolderInfoShow(t *testing.T) {
 		t.Fatal("dossier absent affiché")
 	}
 }
+
+// Le compte est en tête de l'arbre, ses dossiers de premier niveau dessous.
+func TestTreeAccountNode(t *testing.T) {
+	test.NewTempApp(t)
+	h := &homeScreen{folders: newFolderTree([]appsync.Folder{
+		{ID: "2", ParentID: "1", Name: "Inbox"},
+		{ID: "257", ParentID: "2", Name: "Projets"},
+		{ID: "259", ParentID: "1", Name: "Perso"},
+	})}
+	if got := h.treeChildren(""); len(got) != 1 || got[0] != userRootID {
+		t.Fatalf("racine = %v", got)
+	}
+	if got := h.treeChildren(userRootID); len(got) != 2 || got[0] != "2" || got[1] != "259" {
+		t.Fatalf("compte = %v", got)
+	}
+	if got := h.treeChildren("2"); len(got) != 1 || got[0] != "257" {
+		t.Fatalf("Réception = %v", got)
+	}
+
+	r := newFolderRow(nil, nil, nil)
+	r.setAccount("alice@example.test")
+	if r.id != userRootID || r.name.Text != "alice@example.test" || !r.name.TextStyle.Bold {
+		t.Fatalf("ligne du compte : %q %q", r.id, r.name.Text)
+	}
+	r.set("2", "Réception", "", false, false) // ligne recyclée
+	if r.name.TextStyle.Bold {
+		t.Fatal("style du compte resté sur un dossier")
+	}
+}
