@@ -2,13 +2,13 @@ package ui
 
 import (
 	"context"
-	"strconv"
 	"strings"
 	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/RaoH37/rdesktop/internal/account"
@@ -48,22 +48,18 @@ func (c *controller) showCreate(cancelable bool) {
 		}, c.win)
 	})
 
-	bodyDays := widget.NewEntry()
-	bodyDays.SetText(strconv.Itoa(account.DefaultBodyDays))
-
 	form := widget.NewForm(
 		widget.NewFormItem("Email", email),
 		widget.NewFormItem("Mot de passe", password),
-		widget.NewFormItem("URL SOAP", soapURL),
+		widget.NewFormItem("Adresse du serveur", soapURL),
 		widget.NewFormItem("Dossier des mails", container.NewBorder(nil, nil, nil, browse, mailDir)),
-		widget.NewFormItem("Contenu des", container.NewBorder(nil, nil, nil, widget.NewLabel("derniers jours"), bodyDays)),
 	)
 
-	status := widget.NewLabel("")
+	status := widget.NewLabelWithStyle("", fyne.TextAlignCenter, fyne.TextStyle{})
 	activity := widget.NewActivity()
 
 	var submit *widget.Button
-	inputs := []fyne.Disableable{email, password, soapURL, mailDir, browse, bodyDays}
+	inputs := []fyne.Disableable{email, password, soapURL, mailDir, browse}
 	setBusy := func(busy bool) {
 		for _, w := range inputs {
 			if busy {
@@ -83,15 +79,12 @@ func (c *controller) showCreate(cancelable bool) {
 		}
 	}
 
-	submit = widget.NewButton("Ajouter le compte", func() {
-		days, err := strconv.Atoi(strings.TrimSpace(bodyDays.Text))
-		if err != nil || days <= 0 {
-			status.SetText("Le nombre de jours doit être un entier positif.")
-			return
-		}
+	// Le nombre de jours de contenu téléchargé garde sa valeur par défaut
+	// (account.DefaultBodyDays) ; il se règlera dans les propriétés du compte.
+	submit = widget.NewButton("Tester la connexion", func() {
 		in := account.NewAccount{
 			Email: email.Text, Password: password.Text, SOAPURL: soapURL.Text,
-			MailRoot: strings.TrimSpace(mailDir.Text), BodyDays: days,
+			MailRoot: strings.TrimSpace(mailDir.Text),
 		}
 		setBusy(true)
 		status.SetText("Vérification auprès du serveur…")
@@ -104,6 +97,7 @@ func (c *controller) showCreate(cancelable bool) {
 					return
 				}
 				c.sess = sess
+				c.refreshMenu()
 				c.showHome()
 			})
 	})
@@ -116,17 +110,14 @@ func (c *controller) showCreate(cancelable bool) {
 		buttons.Objects = append([]fyne.CanvasObject{widget.NewButton("Annuler", c.showStart)}, buttons.Objects...)
 	}
 
-	// Retours à la ligne explicites : un label en TextWrapWord dans une VBox
-	// ne réserve qu'une ligne de hauteur (limite de Fyne) et chevauche la suite.
-	intro := widget.NewLabel("Les identifiants sont vérifiés auprès du serveur.\n" +
-		"Le mot de passe n'est jamais enregistré : il chiffre les données locales\n" +
-		"du compte et vous sera demandé à chaque ouverture.")
+	title := widget.NewLabelWithStyle("Ajouter un nouveau compte de messagerie", fyne.TextAlignCenter, fyne.TextStyle{Bold: true})
+	title.SizeName = theme.SizeNameSubHeadingText
 
 	c.setScreen(card(560,
-		widget.NewLabelWithStyle("Ajouter un compte Carbonio", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		intro,
+		title,
 		form,
-		container.NewBorder(nil, nil, nil, buttons, status),
+		status,
+		container.NewCenter(buttons),
 	))
 	c.win.Canvas().Focus(email)
 }

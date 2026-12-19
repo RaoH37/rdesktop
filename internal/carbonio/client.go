@@ -23,7 +23,7 @@ var (
 	// ErrBadCredentials : email ou mot de passe refusé par le serveur.
 	ErrBadCredentials = errors.New("identifiants refusés par le serveur")
 	// ErrUnreachable : serveur injoignable, ou URL SOAP incorrecte.
-	ErrUnreachable = errors.New("serveur injoignable ou URL SOAP incorrecte")
+	ErrUnreachable = errors.New("serveur injoignable ou adresse du serveur incorrecte")
 	// ErrNoToken : authentification sans token en retour. Cas attendu d'un
 	// compte protégé par 2FA, pas encore géré.
 	ErrNoToken = errors.New("le serveur n'a pas renvoyé de token (2FA activée ? non gérée pour l'instant)")

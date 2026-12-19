@@ -122,7 +122,7 @@ func (n *NewAccount) validate() error {
 	n.SOAPURL = strings.TrimSpace(n.SOAPURL)
 	u, err := url.Parse(n.SOAPURL)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-		return fmt.Errorf("%w : URL SOAP incorrecte (https://serveur/service/soap)", ErrInvalidInput)
+		return fmt.Errorf("%w : adresse du serveur incorrecte (https://serveur/service/soap)", ErrInvalidInput)
 	}
 	if n.BodyDays < 0 {
 		return fmt.Errorf("%w : nombre de jours négatif", ErrInvalidInput)

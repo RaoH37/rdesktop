@@ -42,14 +42,6 @@ func Run(svc *account.Service) {
 
 	c := &controller{app: a, th: th, svc: svc, win: a.NewWindow("rdesktop")}
 	c.win.Resize(fyne.NewSize(900, 640))
-	c.win.SetMainMenu(fyne.NewMainMenu(
-		fyne.NewMenu("Fichier",
-			fyne.NewMenuItem("Changer de compte", c.switchAccount),
-		),
-		fyne.NewMenu("Aide",
-			fyne.NewMenuItem("Démo des composants", func() { showDemo(a, th) }),
-		),
-	))
 	c.win.SetMaster() // fermer cette fenêtre quitte l'appli
 	c.showStart()
 	c.win.ShowAndRun()
@@ -63,11 +55,32 @@ func (c *controller) showStart() {
 		c.setScreen(errorScreen("Impossible de lire la liste des comptes : " + err.Error()))
 		return
 	}
+	c.updateMenu(len(accounts))
 	if len(accounts) == 0 {
 		c.showCreate(false)
 		return
 	}
 	c.showPicker(accounts)
+}
+
+// updateMenu reconstruit le menu principal. « Changer de compte » n'y figure
+// que s'il y a plusieurs comptes.
+func (c *controller) updateMenu(accounts int) {
+	file := fyne.NewMenu("Fichier")
+	if accounts > 1 {
+		file.Items = append(file.Items, fyne.NewMenuItem("Changer de compte", c.switchAccount))
+	}
+	// Fyne ajoute « Quitter » au premier menu : « Fichier » n'est jamais vide.
+	c.win.SetMainMenu(fyne.NewMainMenu(file,
+		fyne.NewMenu("Aide", fyne.NewMenuItem("Démo des composants", func() { showDemo(c.app, c.th) })),
+	))
+}
+
+// refreshMenu met le menu à jour après un ajout de compte.
+func (c *controller) refreshMenu() {
+	if accounts, err := c.svc.List(context.Background()); err == nil {
+		c.updateMenu(len(accounts))
+	}
 }
 
 func (c *controller) switchAccount() {
@@ -104,7 +117,7 @@ func userMessage(err error) string {
 	case errors.Is(err, carbonio.ErrBadCredentials):
 		return "Email ou mot de passe refusé par le serveur."
 	case errors.Is(err, carbonio.ErrUnreachable):
-		return "Serveur injoignable : vérifiez l'URL SOAP et votre connexion."
+		return "Serveur injoignable : vérifiez l'adresse du serveur et votre connexion."
 	case errors.Is(err, context.DeadlineExceeded):
 		return "Le serveur ne répond pas (délai dépassé)."
 	case errors.Is(err, carbonio.ErrNoToken),
