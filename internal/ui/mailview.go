@@ -143,19 +143,13 @@ func listCorrespondent(h appsync.Header) string {
 	return displayAddress(h.From)
 }
 
-// listSubject : objet, avec un repère pour les pièces jointes et le suivi.
+// listSubject : objet affiché dans la liste (pièce jointe, suivi… : icônes
+// d'état, voir status_icons.go).
 func listSubject(h appsync.Header) string {
-	s := h.Subject
-	if s == "" {
-		s = "(sans objet)"
+	if h.Subject == "" {
+		return "(sans objet)"
 	}
-	if h.HasAttachment() {
-		s = "📎 " + s
-	}
-	if h.Flagged() {
-		s = "⚑ " + s
-	}
-	return s
+	return h.Subject
 }
 
 // rejectedText : message après des actions refusées par le serveur.

@@ -44,12 +44,16 @@ type Header struct {
 	HasBody  bool // .eml disponible hors ligne
 }
 
-// Unread, Flagged, HasAttachment, Replied, Draft : lecture des drapeaux Carbonio.
+// Unread, Flagged, HasAttachment, Replied, Draft, Forwarded, Urgent,
+// LowPriority : lecture des drapeaux Carbonio (champ f de Zimbra).
 func (h Header) Unread() bool        { return strings.Contains(h.Flags, "u") }
 func (h Header) Flagged() bool       { return strings.Contains(h.Flags, "f") }
 func (h Header) HasAttachment() bool { return strings.Contains(h.Flags, "a") }
 func (h Header) Replied() bool       { return strings.Contains(h.Flags, "r") }
 func (h Header) Draft() bool         { return strings.Contains(h.Flags, "d") }
+func (h Header) Forwarded() bool     { return strings.Contains(h.Flags, "w") }
+func (h Header) Urgent() bool        { return strings.Contains(h.Flags, "!") }
+func (h Header) LowPriority() bool   { return strings.Contains(h.Flags, "?") }
 
 // recipients est la forme sérialisée (puis chiffrée) des destinataires.
 type recipients struct {

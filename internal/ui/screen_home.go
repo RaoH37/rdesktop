@@ -427,6 +427,8 @@ func (h *homeScreen) current() *appsync.Header {
 type messageRow struct {
 	widget.BaseWidget
 	from, subject, date *widget.Label
+	icons               [statusCount]*widget.Icon // états, à gauche de la date
+	iconBox, top        *fyne.Container
 }
 
 func newMessageRow() *messageRow {
@@ -435,13 +437,21 @@ func newMessageRow() *messageRow {
 	r := &messageRow{from: widget.NewLabel(""), subject: widget.NewLabel(""), date: widget.NewLabel("00/00/0000")}
 	r.from.Truncation = fyne.TextTruncateEllipsis
 	r.subject.Truncation = fyne.TextTruncateEllipsis
+	for i := range r.icons {
+		r.icons[i] = widget.NewIcon(messageStatus(i).icon())
+		r.icons[i].Hide()
+	}
 	r.ExtendBaseWidget(r)
 	return r
 }
 
 func (r *messageRow) CreateRenderer() fyne.WidgetRenderer {
-	top := container.NewBorder(nil, nil, nil, r.date, r.from)
-	return widget.NewSimpleRenderer(container.NewVBox(top, r.subject))
+	r.iconBox = container.NewHBox()
+	for _, ic := range r.icons {
+		r.iconBox.Add(ic)
+	}
+	r.top = container.NewBorder(nil, nil, nil, container.NewHBox(r.iconBox, r.date), r.from)
+	return widget.NewSimpleRenderer(container.NewVBox(r.top, r.subject))
 }
 
 func (r *messageRow) set(h appsync.Header, now time.Time) {
@@ -453,6 +463,17 @@ func (r *messageRow) set(h appsync.Header, now time.Time) {
 	r.from.SetText(from)
 	r.subject.SetText(listSubject(h))
 	r.date.SetText(listDate(h.Date, now))
+	var on [statusCount]bool
+	for _, s := range messageStatuses(h) {
+		on[s] = true
+	}
+	for i, ic := range r.icons {
+		ic.Hidden = !on[i]
+	}
+	if r.top != nil { // largeur des icônes changée : refaire la mise en page
+		r.iconBox.Refresh()
+		r.top.Refresh()
+	}
 	r.Refresh()
 }
 

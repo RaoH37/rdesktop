@@ -57,7 +57,7 @@ func TestListTexts(t *testing.T) {
 	if got := listCorrespondent(h); got != "alice@example.test" {
 		t.Fatalf("correspondant = %q", got)
 	}
-	if got := listSubject(h); got != "⚑ 📎 (sans objet)" {
+	if got := listSubject(h); got != "(sans objet)" {
 		t.Fatalf("objet = %q", got)
 	}
 	if got := addressList(h.To); got != "Bob <bob@example.test>" {
