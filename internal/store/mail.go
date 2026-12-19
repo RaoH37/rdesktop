@@ -17,6 +17,7 @@ type Folder struct {
 	Count        int
 	ServerModSeq int
 	SyncedModSeq int
+	SyncedAt     int64 // ms ; 0 : jamais synchronisé
 }
 
 // Message est une ligne de la table messages. Subject, Sender, Recipients et
@@ -49,9 +50,26 @@ type MessageRef struct {
 
 // ListFolders renvoie tous les dossiers.
 func (m *Mailbox) ListFolders(ctx context.Context) ([]Folder, error) {
+	return m.queryFolders(ctx, `ORDER BY id`)
+}
+
+// GetFolder renvoie un dossier, ErrNotFound s'il n'existe pas.
+func (m *Mailbox) GetFolder(ctx context.Context, id string) (Folder, error) {
+	fs, err := m.queryFolders(ctx, `WHERE id = ?`, id)
+	if err != nil {
+		return Folder{}, err
+	}
+	if len(fs) == 0 {
+		return Folder{}, ErrNotFound
+	}
+	return fs[0], nil
+}
+
+// queryFolders : dossiers, avec la fin de requête where (paramétrée).
+func (m *Mailbox) queryFolders(ctx context.Context, where string, args ...any) ([]Folder, error) {
 	rows, err := m.sql.QueryContext(ctx, `
-SELECT id, parent_id, name, color, view, flags, unread, count, server_modseq, synced_modseq
-FROM folders ORDER BY id`)
+SELECT id, parent_id, name, color, view, flags, unread, count, server_modseq, synced_modseq, synced_at
+FROM folders `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +78,7 @@ FROM folders ORDER BY id`)
 	for rows.Next() {
 		var f Folder
 		if err := rows.Scan(&f.ID, &f.ParentID, &f.Name, &f.Color, &f.View, &f.Flags,
-			&f.Unread, &f.Count, &f.ServerModSeq, &f.SyncedModSeq); err != nil {
+			&f.Unread, &f.Count, &f.ServerModSeq, &f.SyncedModSeq, &f.SyncedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, f)
@@ -86,10 +104,11 @@ func (m *Mailbox) ReplaceFolders(ctx context.Context, folders []Folder) (removed
 INSERT INTO folders(id, parent_id, name, color, view, flags, unread, count, server_modseq)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
-	parent_id = excluded.parent_id, name = excluded.name, color = excluded.color, view = excluded.view,
+	parent_id = excluded.parent_id, name = excluded.name, view = excluded.view,
+	color = CASE WHEN `+folderPendingGuard+` THEN folders.color ELSE excluded.color END,
 	flags = excluded.flags, unread = excluded.unread, count = excluded.count,
 	server_modseq = excluded.server_modseq`,
-			f.ID, f.ParentID, f.Name, f.Color, f.View, f.Flags, f.Unread, f.Count, f.ServerModSeq); err != nil {
+			f.ID, f.ParentID, f.Name, f.Color, f.View, f.Flags, f.Unread, f.Count, f.ServerModSeq, f.ID); err != nil {
 			return nil, err
 		}
 	}
@@ -115,6 +134,13 @@ ON CONFLICT(id) DO UPDATE SET
 		}
 	}
 	return removed, tx.Commit()
+}
+
+// MarkFoldersChecked enregistre at (ms) comme dernière synchronisation des
+// dossiers à jour (synced_modseq = server_modseq), en fin de passe réussie.
+func (m *Mailbox) MarkFoldersChecked(ctx context.Context, at int64) error {
+	_, err := m.sql.ExecContext(ctx, `UPDATE folders SET synced_at = ? WHERE synced_modseq = server_modseq`, at)
+	return err
 }
 
 // SetFolderSynced enregistre jusqu'où les messages d'un dossier sont à jour.

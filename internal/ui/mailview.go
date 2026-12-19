@@ -65,13 +65,18 @@ func (t folderTree) less(a, b string) bool {
 	return a < b
 }
 
+// name : nom affiché (dossiers système traduits).
+func (t folderTree) name(id string) string {
+	if s, ok := systemFolders[id]; ok {
+		return s.name
+	}
+	return t.byID[id].Name
+}
+
 // label : nom affiché, suivi du nombre de non lus.
 func (t folderTree) label(id string) string {
 	f := t.byID[id]
-	name := f.Name
-	if s, ok := systemFolders[id]; ok {
-		name = s.name
-	}
+	name := t.name(id)
 	if f.Unread > 0 {
 		return fmt.Sprintf("%s (%d)", name, f.Unread)
 	}

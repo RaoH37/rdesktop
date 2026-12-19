@@ -23,9 +23,10 @@ type Folder struct {
 	Name     string
 	// Color : couleur choisie dans Carbonio, "#RRGGBB" (personnalisée) ou
 	// index de la palette "1"…"9" ; "" : aucune.
-	Color  string
-	Unread int
-	Count  int
+	Color    string
+	Unread   int
+	Count    int
+	SyncedAt time.Time // dernière synchronisation ; zéro : jamais
 }
 
 // Header est l'en-tête déchiffré d'un message, prêt à afficher.
@@ -69,6 +70,25 @@ func sealFolder(v *vault.Vault, f carbonio.Folder) store.Folder {
 		Color: v.SealString(folderColor(f), folderColorAAD(f.ID)),
 		View:  f.View, Flags: f.Flags, Unread: f.Unread, Count: f.Count, ServerModSeq: f.ModSeq,
 	}
+}
+
+// QueueFolderColor change tout de suite la couleur d'un dossier dans la base
+// (chiffrée) et ajoute son envoi au serveur à la file. color : "#RRGGBB",
+// "1"…"9" (palette) ou "" (aucune). Faux si le dossier n'existe pas.
+func QueueFolderColor(ctx context.Context, mb *store.Mailbox, v *vault.Vault, folderID, color string, now time.Time) (bool, error) {
+	return mb.QueueFolderColor(ctx, folderID, v.SealString(color, folderColorAAD(folderID)), now.UnixMilli())
+}
+
+// localFolderColor : couleur locale d'un dossier (à envoyer au serveur).
+func localFolderColor(ctx context.Context, mb *store.Mailbox, v *vault.Vault, folderID string) (string, error) {
+	f, err := mb.GetFolder(ctx, folderID)
+	if err != nil {
+		return "", err
+	}
+	if f.Color == nil {
+		return "", nil
+	}
+	return v.OpenString(f.Color, folderColorAAD(folderID))
 }
 
 // folderColor : RGB si la couleur est personnalisée, sinon l'index de la
@@ -149,7 +169,12 @@ func LoadFolders(ctx context.Context, mb *store.Mailbox, v *vault.Vault) ([]Fold
 				return nil, fmt.Errorf("dossier %s: %w", f.ID, err)
 			}
 		}
-		out = append(out, Folder{ID: f.ID, ParentID: f.ParentID, Name: name, Color: color, Unread: f.Unread, Count: f.Count})
+		var synced time.Time
+		if f.SyncedAt > 0 {
+			synced = time.UnixMilli(f.SyncedAt)
+		}
+		out = append(out, Folder{ID: f.ID, ParentID: f.ParentID, Name: name, Color: color,
+			Unread: f.Unread, Count: f.Count, SyncedAt: synced})
 	}
 	return out, nil
 }

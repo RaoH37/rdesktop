@@ -32,11 +32,13 @@ type homeScreen struct {
 	actions     *messageActions
 	folders     folderTree
 	headers     []appsync.Header
-	folderID    string // dossier affiché
-	syncing     string // dossier en cours de synchronisation (indicateur dans l'arbre)
-	selected    string // message sélectionné
-	loadGen     int    // ignore les chargements dépassés
-	asking      bool   // dialogue de nouveau mot de passe ouvert
+	folderID    string            // dossier affiché
+	syncing     string            // dossier en cours de synchronisation (indicateur dans l'arbre)
+	reader      fyne.CanvasObject // lecture d'un message (colonne de droite)
+	info        *folderInfo       // vue d'un dossier (double-clic), à la place de reader
+	selected    string            // message sélectionné
+	loadGen     int               // ignore les chargements dépassés
+	asking      bool              // dialogue de nouveau mot de passe ouvert
 	// keepIndex ≥ 0 : après une action, position à resélectionner si le
 	// message a quitté la liste (déplacé, supprimé).
 	keepIndex int
@@ -54,9 +56,9 @@ func (c *controller) buildHome() *homeScreen {
 	h.tree = widget.NewTree(
 		func(id widget.TreeNodeID) []widget.TreeNodeID { return h.folders.children[id] },
 		func(id widget.TreeNodeID) bool { return id == "" || len(h.folders.children[id]) > 0 },
-		func(bool) fyne.CanvasObject { return newFolderRow() },
+		func(bool) fyne.CanvasObject { return newFolderRow(h.tapFolder, h.doubleTapFolder) },
 		func(id widget.TreeNodeID, _ bool, o fyne.CanvasObject) {
-			o.(*folderRow).set(h.folders.label(id), h.folders.color(id), h.tree.IsBranchOpen(id), id == h.syncing)
+			o.(*folderRow).set(id, h.folders.label(id), h.folders.color(id), h.tree.IsBranchOpen(id), id == h.syncing)
 		},
 	)
 	h.tree.OnSelected = h.openFolder
@@ -74,6 +76,7 @@ func (c *controller) buildHome() *homeScreen {
 			return
 		}
 		m := h.headers[i]
+		h.showReader()
 		opened := m.ID != h.selected // et non simple décalage après rechargement
 		h.selected = m.ID
 		h.actions.update(&m)
@@ -89,8 +92,11 @@ func (c *controller) buildHome() *homeScreen {
 	h.actions = newMessageActions(h)
 
 	// Trois colonnes : dossiers, liste, lecteur (qui a besoin de hauteur).
-	reader := container.NewBorder(container.NewVBox(h.actions.bar, widget.NewSeparator()), nil, nil, nil, h.preview.root)
-	right := container.NewHSplit(container.NewStack(h.list, container.NewCenter(h.empty)), reader)
+	h.reader = container.NewBorder(container.NewVBox(h.actions.bar, widget.NewSeparator()), nil, nil, nil, h.preview.root)
+	h.info = newFolderInfo(h)
+	h.info.root.Hide()
+	right := container.NewHSplit(container.NewStack(h.list, container.NewCenter(h.empty)),
+		container.NewStack(h.reader, h.info.root))
 	right.Offset = 0.42
 	split := container.NewHSplit(h.tree, right)
 	split.Offset = 0.18
@@ -127,6 +133,32 @@ func (c *controller) buildHome() *homeScreen {
 	return h
 }
 
+// tapFolder : simple clic sur un dossier (la ligne reçoit les clics, voir
+// folderRow) : l'ouvre et revient à la lecture des messages.
+func (h *homeScreen) tapFolder(id string) {
+	h.showReader()
+	h.tree.Select(id)
+}
+
+// doubleTapFolder : double-clic sur un dossier : l'ouvre et affiche sa vue
+// à la place de la lecture des messages.
+func (h *homeScreen) doubleTapFolder(id string) {
+	h.tree.Select(id)
+	if h.info.show(id) {
+		h.reader.Hide()
+		h.info.root.Show()
+	}
+}
+
+// showReader : colonne de droite sur la lecture des messages.
+func (h *homeScreen) showReader() {
+	if h.reader.Visible() {
+		return
+	}
+	h.info.root.Hide()
+	h.reader.Show()
+}
+
 // setSyncing affiche l'indicateur au bout de la ligne du dossier en cours de
 // synchronisation ("" : aucun).
 func (h *homeScreen) setSyncing(folderID string) {
@@ -145,22 +177,43 @@ func (h *homeScreen) setSyncing(folderID string) {
 // folderRow : ligne de l'arbre des dossiers : icône (dossier ouvert si ses
 // sous-dossiers sont affichés, fermé sinon), nom, puis indicateur de
 // synchronisation (caché hors synchronisation du dossier).
+//
+// Elle gère le double-clic (vue du dossier). Fyne envoie alors à la ligne
+// aussi les simples clics (après le délai du double-clic) : ils ne vont plus
+// à l'arbre, d'où onTap qui fait la sélection.
 type folderRow struct {
 	widget.BaseWidget
-	icon     *widget.Icon
-	name     *widget.Label
-	activity *widget.Activity
+	id          string
+	onTap       func(id string)
+	onDoubleTap func(id string)
+	icon        *widget.Icon
+	name        *widget.Label
+	activity    *widget.Activity
 }
 
-func newFolderRow() *folderRow {
-	r := &folderRow{icon: widget.NewIcon(theme.FolderIcon()), name: widget.NewLabel(""), activity: widget.NewActivity()}
+func newFolderRow(onTap, onDoubleTap func(id string)) *folderRow {
+	r := &folderRow{onTap: onTap, onDoubleTap: onDoubleTap,
+		icon: widget.NewIcon(theme.FolderIcon()), name: widget.NewLabel(""), activity: widget.NewActivity()}
 	r.name.Truncation = fyne.TextTruncateEllipsis
 	r.activity.Hide()
 	r.ExtendBaseWidget(r)
 	return r
 }
 
-func (r *folderRow) set(name, color string, open, syncing bool) {
+func (r *folderRow) Tapped(*fyne.PointEvent) {
+	if r.onTap != nil {
+		r.onTap(r.id)
+	}
+}
+
+func (r *folderRow) DoubleTapped(*fyne.PointEvent) {
+	if r.onDoubleTap != nil {
+		r.onDoubleTap(r.id)
+	}
+}
+
+func (r *folderRow) set(id, name, color string, open, syncing bool) {
+	r.id = id
 	r.name.SetText(name)
 	r.icon.SetResource(folderIcon(open, color))
 	if syncing == r.activity.Visible() {
@@ -226,6 +279,9 @@ func (h *homeScreen) reload() {
 		}
 		h.folders = newFolderTree(folders)
 		h.tree.Refresh()
+		if h.info.root.Visible() && !h.info.show(h.info.folderID) {
+			h.showReader() // dossier disparu
+		}
 		if _, ok := h.folders.byID[h.folderID]; ok {
 			h.loadHeaders()
 			return

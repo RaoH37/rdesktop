@@ -261,3 +261,85 @@ func TestLogHasNoPersonalData(t *testing.T) {
 		}
 	}
 }
+
+// Couleur d'un dossier : appliquée tout de suite en local, envoyée à la passe
+// suivante (valeur lue dans la base), puis datée par la synchronisation.
+func TestFolderColorAction(t *testing.T) {
+	f := newFixture(t)
+	f.srv.addFolder("10", "1", "Projets")
+	f.run(t)
+	ctx := context.Background()
+
+	colors := func() map[string]Folder {
+		fs, err := LoadFolders(ctx, f.engine.Mailbox, f.engine.Vault)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]Folder{}
+		for _, x := range fs {
+			m[x.ID] = x
+		}
+		return m
+	}
+	if got := colors()["10"]; !got.SyncedAt.Equal(now) {
+		t.Fatalf("dernière synchro = %v, attendu %v", got.SyncedAt, now)
+	}
+
+	// Deux changements avant l'envoi : un seul envoi, de la dernière couleur.
+	for _, c := range []string{"3", "#00AA00"} {
+		if ok, err := QueueFolderColor(ctx, f.engine.Mailbox, f.engine.Vault, "10", c, now); err != nil || !ok {
+			t.Fatalf("QueueFolderColor : %v %v", ok, err)
+		}
+	}
+	if got := colors()["10"].Color; got != "#00AA00" {
+		t.Fatalf("couleur locale = %q", got)
+	}
+	if ok, _ := QueueFolderColor(ctx, f.engine.Mailbox, f.engine.Vault, "999", "3", now); ok {
+		t.Fatal("dossier absent accepté")
+	}
+
+	res := f.run(t)
+	if res.Sent != 1 || !slices.Equal(f.srv.actions, []string{"color 10 #00AA00"}) {
+		t.Fatalf("envoi : %+v, actions = %q", res, f.srv.actions)
+	}
+	if f.srv.folders["10"].RGB != "#00AA00" || colors()["10"].Color != "#00AA00" {
+		t.Fatal("couleur non appliquée")
+	}
+}
+
+// Tant que l'envoi n'est pas confirmé, la lecture ne remet pas la couleur du
+// serveur ; un refus la rétablit.
+func TestFolderColorPendingThenRejected(t *testing.T) {
+	f := newFixture(t)
+	f.srv.addFolder("10", "1", "Projets")
+	f.srv.folders["10"].Color = 5
+	f.run(t)
+	ctx := context.Background()
+	color := func() string {
+		fs, _ := LoadFolders(ctx, f.engine.Mailbox, f.engine.Vault)
+		for _, x := range fs {
+			if x.ID == "10" {
+				return x.Color
+			}
+		}
+		return "?"
+	}
+
+	QueueFolderColor(ctx, f.engine.Mailbox, f.engine.Vault, "10", "1", now)
+	f.srv.actionErr = map[string]error{"10": &carbonio.ServerError{Code: "service.FAILURE"}}
+	if res := f.run(t); res.Sent != 0 || res.Pending != 1 {
+		t.Fatalf("faute passagère : %+v", res)
+	}
+	if got := color(); got != "1" {
+		t.Fatalf("couleur écrasée par la lecture : %q", got)
+	}
+
+	f.srv.actionErr = map[string]error{"10": &carbonio.ServerError{Code: "service.PERM_DENIED"}}
+	f.engine.Now = func() time.Time { return now.Add(time.Hour) }
+	if res := f.run(t); res.Rejected != 1 {
+		t.Fatalf("refus : %+v", res)
+	}
+	if got := color(); got != "5" {
+		t.Fatalf("couleur après refus = %q, attendu celle du serveur", got)
+	}
+}

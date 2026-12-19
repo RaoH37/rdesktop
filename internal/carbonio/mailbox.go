@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -206,6 +207,33 @@ func (m *Mailbox) MsgAction(ctx context.Context, op string, ids []string, folder
 	// Le serveur peut répondre sans faute en listant les ID introuvables.
 	if nei := resp.Content.Action.NonExistentIDs; nei != "" {
 		return fmt.Errorf("%w: %d message(s) absent(s)", ErrNotFound, len(strings.Split(nei, ",")))
+	}
+	return nil
+}
+
+// SetFolderColor change la couleur d'un dossier (FolderActionRequest
+// op=color) : "#RRGGBB" (personnalisée), index "1"…"9" de la palette, ou ""
+// pour aucune couleur.
+func (m *Mailbox) SetFolderColor(ctx context.Context, id, color string) error {
+	action := zimbraMail.NewFolderActionSelector(zimbraMail.ItemOperationColor, id)
+	switch {
+	case strings.HasPrefix(color, "#"):
+		action = action.WithRGB(color)
+	case color == "":
+		action = action.WithColor(0)
+	default:
+		n, err := strconv.Atoi(color)
+		if err != nil || n < 1 || n > 9 {
+			return fmt.Errorf("couleur de dossier incorrecte")
+		}
+		action = action.WithColor(int8(n))
+	}
+	resp, err := m.zm.WithContext(ctx).FolderActionRequest(action)
+	if err != nil {
+		return mapMailError(ctx, err)
+	}
+	if nei := resp.Content.Action.NonExistentIDs; nei != "" {
+		return fmt.Errorf("%w: dossier absent", ErrNotFound)
 	}
 	return nil
 }

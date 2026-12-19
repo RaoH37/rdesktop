@@ -195,6 +195,27 @@ func (s *fakeServer) Content(ctx context.Context, id string) (io.ReadCloser, err
 	return io.NopCloser(strings.NewReader("Subject: " + m.Subject + "\r\n\r\ncorps " + id)), nil
 }
 
+func (s *fakeServer) SetFolderColor(ctx context.Context, id, color string) error {
+	if err := s.check("FolderAction"); err != nil {
+		return err
+	}
+	s.actions = append(s.actions, strings.TrimSpace("color "+id+" "+color))
+	if err := s.actionErr[id]; err != nil {
+		return err
+	}
+	f := s.folders[id]
+	if f == nil {
+		return carbonio.ErrNotFound
+	}
+	f.Color, f.RGB = 0, ""
+	if strings.HasPrefix(color, "#") {
+		f.RGB = color
+	} else if color != "" {
+		f.Color, _ = strconv.Atoi(color)
+	}
+	return nil // couleur : métadonnée du dossier, i4ms ne change pas
+}
+
 func (s *fakeServer) MsgAction(ctx context.Context, op string, ids []string, folderID string) error {
 	if err := s.check("MsgAction"); err != nil {
 		return err

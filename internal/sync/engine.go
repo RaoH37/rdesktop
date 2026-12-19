@@ -55,6 +55,7 @@ type Remote interface {
 	SearchIDs(ctx context.Context, query string, offset, limit int) (ids []string, more bool, err error)
 	Content(ctx context.Context, id string) (io.ReadCloser, error)
 	MsgAction(ctx context.Context, op string, ids []string, folderID string) error
+	SetFolderColor(ctx context.Context, id, color string) error
 }
 
 // Connector fournit un Remote authentifié. renew vaut true quand le token
@@ -196,7 +197,8 @@ func (e *Engine) syncHeaders(ctx context.Context, res *Result) error {
 			return err
 		}
 	}
-	return nil
+	// Tous les dossiers à jour l'étaient à cet instant (dernière synchronisation).
+	return e.Mailbox.MarkFoldersChecked(ctx, e.now().UnixMilli())
 }
 
 // reconcile aligne la liste des messages d'un dossier sur celle du serveur

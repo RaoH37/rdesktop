@@ -240,3 +240,32 @@ func TestTrace(t *testing.T) {
 		t.Fatalf("trace = %s", out)
 	}
 }
+
+func TestSetFolderColor(t *testing.T) {
+	ms, srv := newMailServer(t)
+	mb := testMailbox(srv)
+	ctx := context.Background()
+	ms.soap["FolderActionRequest"] = "folderaction.json"
+
+	for _, tc := range []struct {
+		color string
+		want  map[string]any
+	}{
+		{"5", map[string]any{"op": "color", "id": "257", "color": float64(5), "rgb": nil}},
+		{"", map[string]any{"op": "color", "id": "257", "color": float64(0), "rgb": nil}},
+		{"#3366CC", map[string]any{"op": "color", "id": "257", "color": nil, "rgb": "#3366CC"}},
+	} {
+		if err := mb.SetFolderColor(ctx, "257", tc.color); err != nil {
+			t.Fatalf("%q : %v", tc.color, err)
+		}
+		action, _ := ms.last["action"].(map[string]any)
+		for k, v := range tc.want {
+			if action[k] != v {
+				t.Errorf("%q : action[%s] = %v, attendu %v", tc.color, k, action[k], v)
+			}
+		}
+	}
+	if err := mb.SetFolderColor(ctx, "257", "12"); err == nil {
+		t.Fatal("couleur incorrecte acceptée")
+	}
+}

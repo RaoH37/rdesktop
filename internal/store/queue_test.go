@@ -85,7 +85,7 @@ func TestQueueMessageActionLocalEffect(t *testing.T) {
 	}
 	var ops []string
 	for _, a := range acts {
-		ops = append(ops, a.MessageID+" "+a.Op+" "+a.FolderID+" "+a.From)
+		ops = append(ops, a.ItemID+" "+a.Op+" "+a.FolderID+" "+a.From)
 	}
 	wantOps := []string{"100 read  2", "101 flag  2", "101 !read  2", "101 move 257 2", "100 trash 3 2"}
 	if !slices.Equal(ops, wantOps) {

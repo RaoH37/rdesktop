@@ -8,7 +8,8 @@ import (
 	"strings"
 )
 
-// Opérations sur les messages, du même nom que celles de MsgActionRequest.
+// Opérations sur les messages, du même nom que celles de MsgActionRequest,
+// et sur les dossiers (FolderActionRequest).
 const (
 	OpRead   = "read"
 	OpUnread = "!read"
@@ -17,6 +18,7 @@ const (
 	OpMove   = "move"   // vers Action.FolderID
 	OpTrash  = "trash"  // vers la corbeille
 	OpDelete = "delete" // suppression définitive
+	OpColor  = "color"  // dossier : couleur (la valeur est lue dans folders.color à l'envoi)
 )
 
 // TrashFolderID : ID fixe de la corbeille.
@@ -29,22 +31,34 @@ const (
 	StatusError   = "error"   // refusée par le serveur, annulée localement
 )
 
-const entityMessage = "message"
+// Éléments visés par une action de la file.
+const (
+	EntityMessage = "message"
+	EntityFolder  = "folder"
+)
+
+const entityMessage = EntityMessage
 
 // pendingGuard : vrai si le message ? a une action pas encore confirmée par
 // le serveur. La synchronisation en lecture ne doit pas l'écraser.
 const pendingGuard = `EXISTS (SELECT 1 FROM sync_queue
 	WHERE entity = 'message' AND entity_id = ? AND status IN ('pending', 'sending'))`
 
-// Action est une action sur un message, en attente d'envoi au serveur.
+// folderPendingGuard : idem pour un dossier ? (sa couleur locale est gardée).
+const folderPendingGuard = `EXISTS (SELECT 1 FROM sync_queue
+	WHERE entity = 'folder' AND entity_id = ? AND status IN ('pending', 'sending'))`
+
+// Action est une action sur un message ou un dossier (Entity), en attente
+// d'envoi au serveur.
 type Action struct {
-	ID        int64
-	MessageID string
-	Op        string
-	FolderID  string // dossier cible (move, trash)
-	From      string // dossier du message au moment de l'action
-	Attempts  int
-	NextAt    int64 // ms ; pas d'envoi avant
+	ID       int64
+	Entity   string // EntityMessage ou EntityFolder
+	ItemID   string // ID du message ou du dossier
+	Op       string
+	FolderID string // dossier cible (move, trash)
+	From     string // dossier du message au moment de l'action
+	Attempts int
+	NextAt   int64 // ms ; pas d'envoi avant
 }
 
 // actionPayload : colonne payload de sync_queue (ID et opération seulement,
@@ -149,6 +163,40 @@ VALUES (?, ?, ?, ?, ?)`, entityMessage, id, string(payload), StatusPending, now)
 	return changed, tx.Commit()
 }
 
+// QueueFolderColor enregistre tout de suite la couleur (chiffrée) d'un
+// dossier et ajoute son envoi à la file, dans une transaction. Une couleur
+// pas encore envoyée est remplacée (une seule action par dossier). Faux si
+// le dossier n'existe pas.
+func (m *Mailbox) QueueFolderColor(ctx context.Context, folderID string, sealed []byte, now int64) (bool, error) {
+	tx, err := m.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `UPDATE folders SET color = ? WHERE id = ?`, sealed, folderID)
+	if err != nil {
+		return false, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+DELETE FROM sync_queue WHERE entity = ? AND entity_id = ? AND status = ? AND payload = ?`,
+		EntityFolder, folderID, StatusPending, colorPayload); err != nil {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO sync_queue(entity, entity_id, payload, status, created_at)
+VALUES (?, ?, ?, ?, ?)`, EntityFolder, folderID, colorPayload, StatusPending, now); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+// colorPayload : payload d'un changement de couleur (la couleur elle-même
+// reste chiffrée dans folders.color).
+const colorPayload = `{"op":"color"}`
+
 // setFlag ajoute (set) ou retire le drapeau c de flags.
 func setFlag(flags string, c byte, set bool) string {
 	flags = strings.ReplaceAll(flags, string(c), "")
@@ -191,8 +239,8 @@ func moveFolderCounts(ctx context.Context, x execer, from, to string, unread boo
 // l'appelant doit les sauter, ainsi que les suivantes du même message).
 func (m *Mailbox) PendingActions(ctx context.Context, limit int) ([]Action, error) {
 	rows, err := m.sql.QueryContext(ctx, `
-SELECT id, entity_id, payload, attempts, next_at FROM sync_queue
-WHERE entity = ? AND status = ? ORDER BY id LIMIT ?`, entityMessage, StatusPending, limit)
+SELECT id, entity, entity_id, payload, attempts, next_at FROM sync_queue
+WHERE entity IN (?, ?) AND status = ? ORDER BY id LIMIT ?`, EntityMessage, EntityFolder, StatusPending, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +249,7 @@ WHERE entity = ? AND status = ? ORDER BY id LIMIT ?`, entityMessage, StatusPendi
 	for rows.Next() {
 		var a Action
 		var payload string
-		if err := rows.Scan(&a.ID, &a.MessageID, &payload, &a.Attempts, &a.NextAt); err != nil {
+		if err := rows.Scan(&a.ID, &a.Entity, &a.ItemID, &payload, &a.Attempts, &a.NextAt); err != nil {
 			return nil, err
 		}
 		var p actionPayload

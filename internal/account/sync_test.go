@@ -64,6 +64,13 @@ func (f fakeRemote) MsgAction(_ context.Context, op string, ids []string, folder
 	return nil
 }
 
+func (f fakeRemote) SetFolderColor(_ context.Context, id, color string) error {
+	if f.actions != nil {
+		*f.actions = append(*f.actions, "color "+id+" "+color)
+	}
+	return nil
+}
+
 // waitStatus attend la fin d'une passe.
 func waitStatus(t *testing.T, ch <-chan appsync.Status) appsync.Status {
 	t.Helper()

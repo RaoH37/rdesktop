@@ -135,6 +135,14 @@ CREATE INDEX idx_sync_queue_entity ON sync_queue(entity, entity_id, status);`,
 -- Couleur du dossier choisie dans Carbonio, chiffrée (voir sync.sealFolder).
 ALTER TABLE folders ADD COLUMN color BLOB;`,
 	},
+	{
+		version: 5,
+		name:    "folder_synced_at",
+		sql: `
+-- Dernière synchronisation du dossier (ms) : fin de la dernière passe qui l'a
+-- trouvé à jour avec le serveur. 0 : jamais.
+ALTER TABLE folders ADD COLUMN synced_at INTEGER NOT NULL DEFAULT 0;`,
+	},
 }
 
 // migrate applique dans l'ordre les migrations pas encore enregistrées dans

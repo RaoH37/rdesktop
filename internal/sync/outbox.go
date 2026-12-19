@@ -13,8 +13,9 @@ import (
 // Envoi des actions locales (sync_queue) au serveur, au début de chaque
 // passe : la lecture qui suit voit donc l'état du serveur déjà à jour.
 //
-// Une action par message et par appel MsgActionRequest, dans l'ordre où
-// l'utilisateur les a faites :
+// Une action par élément et par appel (MsgActionRequest pour un message,
+// FolderActionRequest pour la couleur d'un dossier, lue dans la base au
+// moment de l'envoi), dans l'ordre où l'utilisateur les a faites :
 //   - succès : l'action est retirée de la file ;
 //   - serveur injoignable, token refusé, connexion impossible : l'envoi
 //     s'arrête, l'action reste en attente sans compter d'échec, la passe
@@ -46,26 +47,21 @@ func (e *Engine) flushQueue(ctx context.Context, res *Result) error {
 	if err != nil {
 		return err
 	}
-	waiting := map[string]bool{} // messages dont une action attend son délai
+	waiting := map[string]bool{} // éléments dont une action attend son délai
 	for _, a := range actions {
-		if waiting[a.MessageID] {
+		key := a.Entity + ":" + a.ItemID
+		if waiting[key] {
 			continue
 		}
 		now := e.now()
 		if a.NextAt > now.UnixMilli() {
-			waiting[a.MessageID] = true
+			waiting[key] = true
 			continue
 		}
 		if err := e.Mailbox.SetActionSending(ctx, a.ID); err != nil {
 			return err
 		}
-		target := ""
-		if a.Op == store.OpMove {
-			target = a.FolderID
-		}
-		err := e.do(ctx, func(r Remote) error {
-			return r.MsgAction(ctx, a.Op, []string{a.MessageID}, target)
-		})
+		err := e.send(ctx, a)
 		cause, verdict := classify(a, err)
 		switch verdict {
 		case sent:
@@ -80,15 +76,15 @@ func (e *Engine) flushQueue(ctx context.Context, res *Result) error {
 		case retry:
 			attempts := a.Attempts + 1
 			if attempts < MaxAttempts {
-				e.log().Info("action à réessayer", "op", a.Op, "msg_id", a.MessageID,
+				e.log().Info("action à réessayer", "op", a.Op, itemKey(a), a.ItemID,
 					"fault", cause, "attempts", attempts, "retry_in", backoff(attempts))
 				err = e.Mailbox.RetryAction(ctx, a.ID, attempts, now.Add(backoff(attempts)).UnixMilli(), cause)
-				waiting[a.MessageID] = true
+				waiting[key] = true
 				break
 			}
 			fallthrough
 		case rejected:
-			e.log().Warn("action refusée, annulée localement", "op", a.Op, "msg_id", a.MessageID,
+			e.log().Warn("action refusée, annulée localement", "op", a.Op, itemKey(a), a.ItemID,
 				"fault", cause, "attempts", a.Attempts+1)
 			err = e.Mailbox.FailAction(ctx, a.ID, cause, a.From, a.FolderID)
 			res.Rejected++
@@ -98,6 +94,36 @@ func (e *Engine) flushQueue(ctx context.Context, res *Result) error {
 		}
 	}
 	return nil
+}
+
+// send envoie une action au serveur. Couleur d'un dossier : la valeur
+// envoyée est celle de la base à cet instant (la dernière choisie).
+func (e *Engine) send(ctx context.Context, a store.Action) error {
+	if a.Entity == store.EntityFolder {
+		color, err := localFolderColor(ctx, e.Mailbox, e.Vault, a.ItemID)
+		if errors.Is(err, store.ErrNotFound) {
+			return carbonio.ErrNotFound // dossier supprimé entre-temps
+		}
+		if err != nil {
+			return err
+		}
+		return e.do(ctx, func(r Remote) error { return r.SetFolderColor(ctx, a.ItemID, color) })
+	}
+	target := ""
+	if a.Op == store.OpMove {
+		target = a.FolderID
+	}
+	return e.do(ctx, func(r Remote) error {
+		return r.MsgAction(ctx, a.Op, []string{a.ItemID}, target)
+	})
+}
+
+// itemKey : clé de journal de l'élément visé (ID seulement).
+func itemKey(a store.Action) string {
+	if a.Entity == store.EntityFolder {
+		return "folder"
+	}
+	return "msg_id"
 }
 
 type verdict int

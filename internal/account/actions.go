@@ -2,6 +2,9 @@ package account
 
 import (
 	"context"
+	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/RaoH37/rdesktop/internal/store"
@@ -61,4 +64,32 @@ func (s *Session) apply(ctx context.Context, op string, ids []string, target str
 		s.SyncNow()
 	}
 	return nil
+}
+
+// SetFolderColor change la couleur d'un dossier (même principe que les
+// actions sur les messages) : "#RRGGBB", index "1"…"9" de la palette de
+// Carbonio, ou "" pour aucune couleur.
+func (s *Session) SetFolderColor(ctx context.Context, folderID, color string) error {
+	if !validFolderColor(color) {
+		return fmt.Errorf("%w : couleur de dossier", ErrInvalidInput)
+	}
+	ok, err := appsync.QueueFolderColor(ctx, s.Mailbox, s.Vault, folderID, color, time.Now())
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%w : dossier introuvable", ErrInvalidInput)
+	}
+	s.log().Info("couleur de dossier modifiée", "folder", folderID)
+	s.SyncNow()
+	return nil
+}
+
+func validFolderColor(c string) bool {
+	if hex, ok := strings.CutPrefix(c, "#"); ok {
+		_, err := strconv.ParseUint(hex, 16, 32)
+		return len(hex) == 6 && err == nil
+	}
+	n, err := strconv.Atoi(c)
+	return c == "" || err == nil && n >= 1 && n <= 9
 }
