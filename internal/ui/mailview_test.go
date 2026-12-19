@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -63,21 +62,6 @@ func TestListTexts(t *testing.T) {
 	}
 	if got := addressList(h.To); got != "Bob <bob@example.test>" {
 		t.Fatalf("adresses = %q", got)
-	}
-}
-
-func TestSyncStatusText(t *testing.T) {
-	last := time.Date(2026, 12, 18, 14, 32, 0, 0, time.Local)
-	if got := syncStatusText(appsync.Status{LastSync: last}, ""); got != "● À jour à 14:32" {
-		t.Fatalf("%q", got)
-	}
-	got := syncStatusText(appsync.Status{LastSync: last, Err: errors.New("x")}, "Serveur injoignable.")
-	if !strings.HasPrefix(got, "○ Hors ligne : Serveur injoignable.") || !strings.Contains(got, "14:32") {
-		t.Fatalf("%q", got)
-	}
-	st := appsync.Status{LastSync: last, Err: errors.New("x"), Result: appsync.Result{Pending: 2}}
-	if got := syncStatusText(st, "Serveur injoignable."); !strings.HasSuffix(got, "— 2 modification(s) en attente d'envoi") {
-		t.Fatalf("%q", got)
 	}
 }
 

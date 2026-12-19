@@ -150,30 +150,6 @@ func listSubject(h appsync.Header) string {
 	return s
 }
 
-// syncStatusText : texte de la ligne d'état.
-func syncStatusText(st appsync.Status, errText string) string {
-	last := ""
-	if !st.LastSync.IsZero() {
-		last = " (dernière synchro à " + st.LastSync.Format("15:04") + ")"
-	}
-	pending := ""
-	if n := st.Result.Pending; n > 0 {
-		pending = fmt.Sprintf(" — %d modification(s) en attente d'envoi", n)
-	}
-	switch {
-	case st.Running:
-		return "⟳ Synchronisation…"
-	case st.Err != nil:
-		return "○ Hors ligne : " + errText + last + pending
-	default:
-		s := "● À jour à " + st.LastSync.Format("15:04") + pending
-		if n := st.Result.BodyErrors; n > 0 {
-			s += fmt.Sprintf(" — %d contenu(s) non téléchargé(s), nouvel essai plus tard", n)
-		}
-		return s
-	}
-}
-
 // rejectedText : message après des actions refusées par le serveur.
 func rejectedText(n int) string {
 	if n == 1 {

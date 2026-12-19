@@ -22,7 +22,6 @@ type homeScreen struct {
 	sess *account.Session
 
 	root        fyne.CanvasObject // écran complet, réaffiché après « Annuler » d'un ajout de compte
-	status      *widget.Label
 	debugBanner *widget.Label
 	top         *fyne.Container // en-tête, statut et bandeau
 	tree        *widget.Tree
@@ -46,10 +45,8 @@ func (c *controller) showHome() { c.buildHome() }
 func (c *controller) buildHome() *homeScreen {
 	h := &homeScreen{c: c, sess: c.sess, folders: newFolderTree(nil), keepIndex: -1}
 
-	h.status = widget.NewLabel("")
-	h.status.Truncation = fyne.TextTruncateEllipsis
-	// Synchroniser, Diagnostic… et Changer de compte : menu Fichier (updateMenu).
-	header := widget.NewLabelWithStyle(h.sess.Account.Email, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	// Synchroniser, Propriétés, Diagnostic… et Changer de compte : menu
+	// Fichier (updateMenu). Pas de ligne d'état : écran minimal.
 	h.debugBanner = newDebugBanner()
 
 	h.tree = widget.NewTree(
@@ -97,7 +94,7 @@ func (c *controller) buildHome() *homeScreen {
 	split := container.NewHSplit(h.tree, right)
 	split.Offset = 0.18
 
-	h.top = container.NewVBox(header, h.status, h.debugBanner, widget.NewSeparator())
+	h.top = container.NewVBox(h.debugBanner)
 	h.root = container.NewBorder(h.top, nil, nil, nil, split)
 	c.showScreen(h.root, h)
 	h.showDebugBanner()
@@ -140,12 +137,9 @@ func (h *homeScreen) syncNow() {
 	h.sess.SyncNow()
 }
 
+// showStatus : aucune ligne d'état à l'écran ; seuls les cas qui demandent
+// l'utilisateur (modifications refusées, mot de passe changé) s'affichent.
 func (h *homeScreen) showStatus(st appsync.Status) {
-	msg := ""
-	if st.Err != nil {
-		msg = userMessage(st.Err)
-	}
-	h.status.SetText(syncStatusText(st, msg))
 	if n := st.Result.Rejected; n > 0 && !st.Running {
 		dialog.ShowInformation("Modifications refusées", rejectedText(n), h.c.win)
 	}
