@@ -41,7 +41,7 @@ type homeScreen struct {
 	ov          *overlay          // couche du fantôme de glisser-déposer
 	folderRows  []*folderRow      // lignes créées par l'arbre (cibles du glisser-déposer)
 	drag        *messageDrag      // glisser d'un message en cours, sinon nil
-	dropRow     *folderRow        // dossier surligné pendant le glisser
+	dropID      string            // dossier surligné pendant le glisser
 	folderID    string            // dossier affiché
 	syncing     string            // dossier en cours de synchronisation (indicateur dans l'arbre)
 	reader      fyne.CanvasObject // lecture d'un message (colonne de droite)
@@ -73,7 +73,9 @@ func (c *controller) buildHome() *homeScreen {
 			return r
 		},
 		func(id widget.TreeNodeID, _ bool, o fyne.CanvasObject) {
-			o.(*folderRow).set(id, h.folders.label(id), h.folders.color(id), h.tree.IsBranchOpen(id), id == h.syncing)
+			r := o.(*folderRow)
+			r.set(id, h.folders.label(id), h.folders.color(id), h.tree.IsBranchOpen(id), id == h.syncing)
+			r.setDropTarget(id == h.dropID)
 		},
 	)
 	h.tree.OnSelected = h.openFolder
@@ -282,6 +284,9 @@ func (r *folderRow) setSyncing(syncing bool) {
 
 // setDropTarget surligne la ligne pendant qu'un message la survole.
 func (r *folderRow) setDropTarget(on bool) {
+	if on == r.dropTarget {
+		return
+	}
 	r.dropTarget = on
 	r.applyDropColors()
 }

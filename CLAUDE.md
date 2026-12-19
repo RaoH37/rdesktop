@@ -109,7 +109,8 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
    Sélection multiple (Ctrl/Cmd+clic, Maj+clic) tenue par `msgSelection` (`internal/ui/selection.go`),
    pas par `widget.List` (sélection simple) : les lignes reçoivent les clics et lisent les touches
    (`desktop.Driver.CurrentKeyModifiers`). Déplacer : bouton « Déplacer… » ou glisser-déposer sur un dossier
-   de l'arbre (`message_drag.go` ; une ligne sélectionnée emporte la sélection ; vers la corbeille : `Trash`).
+   de l'arbre (`message_drag.go` ; une ligne sélectionnée emporte la sélection ; vers la corbeille : `Trash` ;
+   un dossier replié survolé 2 s se déplie, par minuteur : le glisser n'envoie rien quand la souris est immobile).
    Tant qu'un message a une action `pending`/`sending`, la lecture ne le recrée, ne le modifie ni ne le supprime.
    Couleur d'un dossier (`Session.SetFolderColor`, vue du dossier ouverte par double-clic) : même principe
    (`store.QueueFolderColor`, entité `folder`, une seule action en attente par dossier) ; la couleur n'est pas

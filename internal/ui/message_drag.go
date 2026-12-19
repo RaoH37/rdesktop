@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -24,12 +25,18 @@ import (
 
 // messageDrag : glisser en cours.
 type messageDrag struct {
-	msgs   []appsync.Header // messages glissés (tous du dossier affiché)
-	ghost  fyne.CanvasObject
-	grab   fyne.Position // décalage du fantôme par rapport au pointeur
-	mouse  fyne.Position // dernière position absolue du pointeur
-	target *folderRow    // dossier survolé qui accepte le message, sinon nil
+	msgs  []appsync.Header // messages glissés (tous du dossier affiché)
+	ghost fyne.CanvasObject
+	grab  fyne.Position // décalage du fantôme par rapport au pointeur
+	mouse fyne.Position // dernière position absolue du pointeur
+
+	hover  string      // dossier sous le pointeur ("" : aucun), qu'il accepte ou non les messages
+	expand *time.Timer // dépliage de hover après expandDelay, sinon nil
 }
+
+// expandDelay : survol d'un dossier replié pendant un glisser avant qu'il se
+// déplie (pour atteindre ses sous-dossiers). Variable pour les tests.
+var expandDelay = 2 * time.Second
 
 // dragMessage : mouvement du glisser d'une ligne de message. Une ligne
 // sélectionnée emporte toute la sélection ; sinon, son seul message (la
@@ -50,7 +57,39 @@ func (h *homeScreen) dragMessage(m appsync.Header, ev *fyne.DragEvent) {
 	}
 	d.mouse = ev.AbsolutePosition
 	d.ghost.Move(h.ov.toLocal(d.mouse.Add(d.grab)))
+	h.hoverFolder(d, h.folderAt(d.mouse))
 	h.setDropTarget(h.dropTargetAt(d.mouse, d.msgs))
+}
+
+// hoverFolder : le pointeur passe sur le dossier id ("" : aucun). Un dossier
+// replié qui a des sous-dossiers se déplie s'il reste survolé expandDelay
+// (le glisser n'envoie rien tant que la souris ne bouge pas : minuteur).
+func (h *homeScreen) hoverFolder(d *messageDrag, id string) {
+	if id == d.hover {
+		return
+	}
+	d.hover = id
+	d.stopExpand()
+	if id == "" || len(h.folders.children[id]) == 0 || h.tree.IsBranchOpen(id) {
+		return
+	}
+	d.expand = time.AfterFunc(expandDelay, func() {
+		fyne.Do(func() {
+			if h.drag != d || d.hover != id {
+				return // glisser fini, ou pointeur parti entre-temps
+			}
+			h.tree.OpenBranch(id)
+			// Les lignes ont pu changer de dossier : cible relue sous le pointeur.
+			h.setDropTarget(h.dropTargetAt(d.mouse, d.msgs))
+		})
+	})
+}
+
+func (d *messageDrag) stopExpand() {
+	if d.expand != nil {
+		d.expand.Stop()
+		d.expand = nil
+	}
 }
 
 // endMessageDrag : relâchement ; déplace le message si un dossier l'accepte.
@@ -60,13 +99,13 @@ func (h *homeScreen) endMessageDrag() {
 		return
 	}
 	h.drag = nil
+	d.stopExpand()
 	h.ov.remove(d.ghost)
-	target := h.dropTargetAt(d.mouse, d.msgs)
-	h.setDropTarget(nil)
-	if target == nil {
+	folderID := h.dropTargetAt(d.mouse, d.msgs)
+	h.setDropTarget("")
+	if folderID == "" {
 		return
 	}
-	folderID := target.id
 	h.runOn(d.msgs, func(ctx context.Context, s *account.Session, ids []string) error {
 		if folderID == store.TrashFolderID {
 			return s.Trash(ctx, ids)
@@ -75,22 +114,28 @@ func (h *homeScreen) endMessageDrag() {
 	})
 }
 
-// dropTargetAt : ligne de dossier sous le pointeur (abs) qui accepte les
-// messages ms, sinon nil. Seules les lignes affichées dans la zone visible de
-// l'arbre comptent.
-func (h *homeScreen) dropTargetAt(abs fyne.Position, ms []appsync.Header) *folderRow {
+// folderAt : dossier dont la ligne est sous le pointeur (abs), "" sinon.
+// Seules les lignes affichées dans la zone visible de l'arbre comptent
+// (l'arbre garde aussi des lignes hors écran, en 0,0).
+func (h *homeScreen) folderAt(abs fyne.Position) string {
 	if !h.tree.Visible() || !contains(h.tree, abs) {
-		return nil
+		return ""
 	}
 	for _, r := range h.folderRows {
 		if r.id != "" && r.Visible() && contains(r, abs) {
-			if !canDropMessages(ms, r.id, h.folders) {
-				return nil
-			}
-			return r
+			return r.id
 		}
 	}
-	return nil
+	return ""
+}
+
+// dropTargetAt : dossier sous le pointeur (abs) qui accepte les messages ms,
+// "" sinon.
+func (h *homeScreen) dropTargetAt(abs fyne.Position, ms []appsync.Header) string {
+	if id := h.folderAt(abs); id != "" && canDropMessages(ms, id, h.folders) {
+		return id
+	}
+	return ""
 }
 
 // canDropMessages : les messages ms peuvent-ils être déposés dans le dossier
@@ -107,17 +152,19 @@ func canDropMessages(ms []appsync.Header, id string, t folderTree) bool {
 	return false
 }
 
-// setDropTarget surligne r (nil : aucun dossier).
-func (h *homeScreen) setDropTarget(r *folderRow) {
-	if h.dropRow == r {
+// setDropTarget surligne le dossier id ("" : aucun). Le surlignage suit
+// l'ID, pas l'objet ligne que l'arbre réutilise (voir le rappel de mise à
+// jour de h.tree).
+func (h *homeScreen) setDropTarget(id string) {
+	if h.dropID == id {
 		return
 	}
-	if h.dropRow != nil {
-		h.dropRow.setDropTarget(false)
-	}
-	h.dropRow = r
-	if r != nil {
-		r.setDropTarget(true)
+	old := h.dropID
+	h.dropID = id
+	for _, x := range []string{old, id} {
+		if x != "" {
+			h.tree.RefreshItem(x)
+		}
 	}
 }
 
