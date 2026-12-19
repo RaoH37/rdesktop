@@ -29,6 +29,7 @@ const (
 	faultAuthRequired = "service.AUTH_REQUIRED"
 	faultNoSuchMsg    = "mail.NO_SUCH_MSG"
 	faultNoSuchItem   = "mail.NO_SUCH_ITEM"
+	faultNoSuchTag    = "mail.NO_SUCH_TAG"
 	faultExists       = "mail.ALREADY_EXISTS"
 	faultInvalidName  = "mail.INVALID_NAME"
 )
@@ -315,6 +316,44 @@ func (m *Mailbox) CreateTag(ctx context.Context, name, color string) (Tag, error
 	return Tag{ID: t.ID, Name: t.Name, Color: t.Color, RGB: t.RGB}, nil
 }
 
+// RenameTag renomme un tag (TagActionRequest op=rename).
+func (m *Mailbox) RenameTag(ctx context.Context, id, name string) error {
+	return m.tagAction(ctx, zimbraMail.NewTagActionSelector(zimbraMail.ItemOperationRename, id).WithName(name))
+}
+
+// SetTagColor change la couleur d'un tag (TagActionRequest op=color), même
+// valeur que SetFolderColor.
+func (m *Mailbox) SetTagColor(ctx context.Context, id, color string) error {
+	n, rgb, err := colorFields(color)
+	if err != nil {
+		return err
+	}
+	action := zimbraMail.NewTagActionSelector(zimbraMail.ItemOperationColor, id)
+	if rgb != "" {
+		action = action.WithRGB(rgb)
+	} else {
+		action = action.WithColor(n)
+	}
+	return m.tagAction(ctx, action)
+}
+
+// DeleteTag supprime un tag (TagActionRequest op=delete) ; les messages
+// perdent ce tag.
+func (m *Mailbox) DeleteTag(ctx context.Context, id string) error {
+	return m.tagAction(ctx, zimbraMail.NewTagActionSelector(zimbraMail.ItemOperationDelete, id))
+}
+
+func (m *Mailbox) tagAction(ctx context.Context, action zimbraMail.TagActionSelector) error {
+	resp, err := m.zm.WithContext(ctx).TagActionRequest(action)
+	if err != nil {
+		return mapMailError(ctx, err)
+	}
+	if nei := resp.Content.Action.NonExistentIDs; nei != "" {
+		return fmt.Errorf("%w: tag absent", ErrNotFound)
+	}
+	return nil
+}
+
 // InFolderQuery : messages du dossier id (sous-dossiers exclus).
 func InFolderQuery(id string) string { return zimbraMail.InFolderQuery(id) }
 
@@ -360,7 +399,7 @@ func mapMailError(ctx context.Context, err error) error {
 	switch zimbraConnector.FaultCode(err) {
 	case faultAuthExpired, faultAuthRequired:
 		return fmt.Errorf("%w: %w", ErrAuthExpired, err)
-	case faultNoSuchMsg, faultNoSuchItem:
+	case faultNoSuchMsg, faultNoSuchItem, faultNoSuchTag:
 		return fmt.Errorf("%w: %w", ErrNotFound, err)
 	case faultExists:
 		return fmt.Errorf("%w: %w", ErrAlreadyExists, err)

@@ -140,17 +140,25 @@ func (s *Session) CreateFolder(ctx context.Context, parentID, name string) (stri
 // MaxTagName : longueur maximale d'un nom de tag (limite Carbonio).
 const MaxTagName = 128
 
+// checkTag vérifie le nom (sans espaces autour) et la couleur d'un tag.
+func checkTag(name, color string) error {
+	switch {
+	case name == "":
+		return fmt.Errorf("%w : nom de tag vide", ErrInvalidInput)
+	case utf8.RuneCountInString(name) > MaxTagName:
+		return fmt.Errorf("%w : nom de tag trop long (%d caractères au plus)", ErrInvalidInput, MaxTagName)
+	case !validColor(color):
+		return fmt.Errorf("%w : couleur de tag", ErrInvalidInput)
+	}
+	return nil
+}
+
 // CreateTag crée un tag de couleur color ("#RRGGBB", "1"…"9" ou "").
 // En ligne seulement, comme CreateFolder. Renvoie son ID.
 func (s *Session) CreateTag(ctx context.Context, name, color string) (string, error) {
 	name = strings.TrimSpace(name)
-	switch {
-	case name == "":
-		return "", fmt.Errorf("%w : nom de tag vide", ErrInvalidInput)
-	case utf8.RuneCountInString(name) > MaxTagName:
-		return "", fmt.Errorf("%w : nom de tag trop long (%d caractères au plus)", ErrInvalidInput, MaxTagName)
-	case !validColor(color):
-		return "", fmt.Errorf("%w : couleur de tag", ErrInvalidInput)
+	if err := checkTag(name, color); err != nil {
+		return "", err
 	}
 	s.mu.Lock()
 	engine := s.engine
@@ -168,4 +176,60 @@ func (s *Session) CreateTag(ctx context.Context, name, color string) (string, er
 	}
 	s.log().Info("tag créé", "tag", id)
 	return id, nil
+}
+
+// UpdateTag renomme et/ou recolore un tag (même principe que les actions
+// sur les messages : base locale tout de suite, envoi par la file). Seul ce
+// qui change est envoyé. Un nom déjà pris par un autre tag (sans tenir compte
+// de la casse) est refusé tout de suite.
+func (s *Session) UpdateTag(ctx context.Context, id, name, color string) error {
+	name = strings.TrimSpace(name)
+	if err := checkTag(name, color); err != nil {
+		return err
+	}
+	tags, err := appsync.LoadTags(ctx, s.Mailbox, s.Vault)
+	if err != nil {
+		return err
+	}
+	var cur *appsync.Tag
+	for i, t := range tags {
+		if t.ID == id {
+			cur = &tags[i]
+		} else if strings.EqualFold(t.Name, name) {
+			return fmt.Errorf("%w : un tag porte déjà ce nom", ErrInvalidInput)
+		}
+	}
+	if cur == nil {
+		return fmt.Errorf("%w : tag introuvable", ErrInvalidInput)
+	}
+	var newName, newColor *string
+	if name != cur.Name {
+		newName = &name
+	}
+	if color != cur.Color {
+		newColor = &color
+	}
+	if newName == nil && newColor == nil {
+		return nil
+	}
+	if _, err := appsync.QueueTagUpdate(ctx, s.Mailbox, s.Vault, id, newName, newColor, time.Now()); err != nil {
+		return err
+	}
+	s.log().Info("tag modifié", "tag", id, "rename", newName != nil, "color", newColor != nil)
+	s.SyncNow()
+	return nil
+}
+
+// DeleteTag supprime un tag (base locale tout de suite, envoi par la file).
+func (s *Session) DeleteTag(ctx context.Context, id string) error {
+	ok, err := appsync.QueueTagDelete(ctx, s.Mailbox, id, time.Now())
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%w : tag introuvable", ErrInvalidInput)
+	}
+	s.log().Info("tag supprimé", "tag", id)
+	s.SyncNow()
+	return nil
 }

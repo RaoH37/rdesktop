@@ -113,8 +113,11 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
    → `Engine.CreateFolder`, `CreateFolderRequest`) ; pas d'ID provisoire hors ligne, le dossier est inséré en base
    dès la réponse du serveur (`store.UpsertFolder`). Hors ligne : `account.ErrNeedsServer`.
    De même pour la création d'un tag (clic droit sur le titre « Tags » sous l'arbre, `Session.CreateTag`
-   → `Engine.CreateTag`, `CreateTagRequest`, `store.UpsertTag`). Renommer, recolorer ou supprimer un tag
-   (clic droit sur un tag, entrées grisées) attend `TagActionRequest` dans gosoap.
+   → `Engine.CreateTag`, `CreateTagRequest`, `store.UpsertTag`).
+   Modifier (nom, couleur) ou supprimer un tag (clic droit sur un tag, `Session.UpdateTag`, `DeleteTag`) : offline-first
+   (`store.QueueTagUpdate`/`QueueTagDelete`, entité `tag`, ops `rename`/`color`/`delete`, `TagActionRequest`) ;
+   nom et couleur relus dans `tags` à l'envoi ; en attente, la lecture garde nom et couleur locaux et ne recrée
+   pas un tag supprimé. Un nom déjà pris localement est refusé avant la mise en file.
 3. Le moteur de sync (`internal/sync`, lancé par `Session.StartSync`, une passe toutes les N min,
    1 min après une erreur, ou sur `Session.SyncNow`) ; N = préférence `sync_interval` du compte
    (5 par défaut, 1 à 1440, Fichier > « Propriétés du compte… », `Session.SetSyncInterval`,
@@ -165,11 +168,10 @@ Fourni par gosoap v2.4.0 (à la demande de rdesktop) :
 - `SearchRequest` : `ResultModeModseq` (remplit `MessageInfo.ModifiedSequence` et `Tags`), `ModifiedSinceQuery(n)` → `modseq:>n`, `limit` plafonné à 1000 par le serveur ;
 - REST en flux : `GetMessageContent(id)` (.eml), `GetAttachment(id, part)`, `UploadFile(name, type, r)` ;
 - session SOAP : `WithSoapSession(handler)` + `NoOpRequest` avec `Wait` (notifications created/modified/deleted) ;
-- `SaveDraftRequest` ; `RetryWaitingDuration` déprécié (aucun retry dans gosoap : à faire dans l'appli).
+- `SaveDraftRequest` ; `RetryWaitingDuration` déprécié (aucun retry dans gosoap : à faire dans l'appli) ;
+- `TagActionRequest` (`NewTagActionSelector`, `WithName`, `WithColor`, `WithRGB`) : ajouté en local, pas encore publié.
 
-Reste à faire dans gosoap : 2FA dans `AuthRequest` (reporté) ; `TagActionRequest`
-(`op` = `rename`, `color`, `delete` ; `id`, `name`, `color`, `rgb` ; réponse `action` avec `id`, `op`)
-pour modifier et supprimer les tags.
+Reste à faire dans gosoap : 2FA dans `AuthRequest` (reporté).
 
 Exemple de requête au format JSON (pour lire les traces gosoap) :
 

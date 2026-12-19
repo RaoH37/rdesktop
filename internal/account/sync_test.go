@@ -83,6 +83,27 @@ func (f fakeRemote) CreateTag(_ context.Context, name, color string) (carbonio.T
 	return carbonio.Tag{ID: "901", Name: name, RGB: color}, nil
 }
 
+func (f fakeRemote) RenameTag(_ context.Context, id, name string) error {
+	if f.actions != nil {
+		*f.actions = append(*f.actions, "rename "+id+" "+name)
+	}
+	return nil
+}
+
+func (f fakeRemote) SetTagColor(_ context.Context, id, color string) error {
+	if f.actions != nil {
+		*f.actions = append(*f.actions, "tagcolor "+id+" "+color)
+	}
+	return nil
+}
+
+func (f fakeRemote) DeleteTag(_ context.Context, id string) error {
+	if f.actions != nil {
+		*f.actions = append(*f.actions, "deltag "+id)
+	}
+	return nil
+}
+
 func (f fakeRemote) SetFolderColor(_ context.Context, id, color string) error {
 	if f.actions != nil {
 		*f.actions = append(*f.actions, "color "+id+" "+color)
@@ -451,5 +472,39 @@ func TestSessionTags(t *testing.T) {
 	tags, _ = sess.Tags(ctx)
 	if !slices.ContainsFunc(tags, func(x appsync.Tag) bool { return x.ID == "901" && x.Color == "#3366CC" }) {
 		t.Fatalf("tag absent : %+v", tags)
+	}
+
+	// Modification : refus immédiat d'un nom déjà pris, puis seulement ce qui change.
+	if err := sess.UpdateTag(ctx, "64", " factures ", "5"); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("nom déjà pris : %v", err)
+	}
+	if err := sess.UpdateTag(ctx, "999", "Autre", ""); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("tag absent : %v", err)
+	}
+	if err := sess.UpdateTag(ctx, "64", "Important", "5"); err != nil {
+		t.Fatalf("sans changement : %v", err)
+	}
+	if n, _ := sess.PendingActions(ctx); n != 0 {
+		t.Fatalf("%d actions sans changement", n)
+	}
+	if err := sess.UpdateTag(ctx, "64", "Urgent", "5"); err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.DeleteTag(ctx, "901"); err != nil {
+		t.Fatal(err)
+	}
+	// Envoi par la file (le faux serveur, lui, ne change pas).
+	for range 5 {
+		if n, _ := sess.PendingActions(ctx); n == 0 {
+			break
+		}
+		waitStatus(t, statuses)
+	}
+	if !slices.Contains(actions, "rename 64 Urgent") || !slices.Contains(actions, "deltag 901") ||
+		slices.Contains(actions, "tagcolor 64 5") {
+		t.Fatalf("requêtes = %q", actions)
+	}
+	if err := sess.DeleteTag(ctx, "901"); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("double suppression : %v", err)
 	}
 }

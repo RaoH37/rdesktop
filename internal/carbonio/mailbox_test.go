@@ -345,3 +345,45 @@ func TestCreateTag(t *testing.T) {
 		t.Fatalf("doublon : %v", err)
 	}
 }
+
+func TestTagActions(t *testing.T) {
+	ms, srv := newMailServer(t)
+	mb := testMailbox(srv)
+	ctx := context.Background()
+	ms.soap["TagActionRequest"] = "tagaction.json"
+
+	for _, tc := range []struct {
+		do   func() error
+		want map[string]any
+	}{
+		{func() error { return mb.RenameTag(ctx, "64", "Urgent") },
+			map[string]any{"op": "rename", "id": "64", "name": "Urgent"}},
+		{func() error { return mb.SetTagColor(ctx, "64", "5") },
+			map[string]any{"op": "color", "id": "64", "color": float64(5), "rgb": nil}},
+		{func() error { return mb.SetTagColor(ctx, "64", "#3366CC") },
+			map[string]any{"op": "color", "id": "64", "color": nil, "rgb": "#3366CC"}},
+		{func() error { return mb.SetTagColor(ctx, "64", "") },
+			map[string]any{"op": "color", "id": "64", "color": float64(0)}},
+		{func() error { return mb.DeleteTag(ctx, "64") },
+			map[string]any{"op": "delete", "id": "64", "name": nil}},
+	} {
+		if err := tc.do(); err != nil {
+			t.Fatal(err)
+		}
+		action, _ := ms.last["action"].(map[string]any)
+		for k, v := range tc.want {
+			if action[k] != v {
+				t.Errorf("action[%s] = %v, attendu %v (%v)", k, action[k], v, action)
+			}
+		}
+	}
+	if err := mb.SetTagColor(ctx, "64", "12"); err == nil {
+		t.Fatal("couleur incorrecte acceptée")
+	}
+
+	ms.soap["TagActionRequest"] = "fault_no_such_tag.json"
+	ms.status = 500
+	if err := mb.DeleteTag(ctx, "99"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("tag absent : %v", err)
+	}
+}

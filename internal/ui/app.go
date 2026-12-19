@@ -150,7 +150,7 @@ func userMessage(err error) string {
 	case errors.Is(err, account.ErrNeedsServer):
 		return "Connexion au serveur nécessaire : réessayez une fois en ligne."
 	case errors.Is(err, carbonio.ErrAlreadyExists):
-		return "Un dossier de ce nom existe déjà."
+		return "Ce nom est déjà utilisé."
 	case errors.Is(err, carbonio.ErrInvalidName):
 		return "Nom refusé par le serveur."
 	case errors.Is(err, account.ErrWrongPassword):

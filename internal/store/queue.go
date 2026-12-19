@@ -18,7 +18,8 @@ const (
 	OpMove   = "move"   // vers Action.FolderID
 	OpTrash  = "trash"  // vers la corbeille
 	OpDelete = "delete" // suppression définitive
-	OpColor  = "color"  // dossier : couleur (la valeur est lue dans folders.color à l'envoi)
+	OpColor  = "color"  // dossier, tag : couleur (la valeur est lue dans la base à l'envoi)
+	OpRename = "rename" // tag : nom (lu dans tags.name à l'envoi)
 )
 
 // TrashFolderID : ID fixe de la corbeille.
@@ -35,6 +36,7 @@ const (
 const (
 	EntityMessage = "message"
 	EntityFolder  = "folder"
+	EntityTag     = "tag"
 )
 
 const entityMessage = EntityMessage
@@ -52,8 +54,8 @@ const folderPendingGuard = `EXISTS (SELECT 1 FROM sync_queue
 // d'envoi au serveur.
 type Action struct {
 	ID       int64
-	Entity   string // EntityMessage ou EntityFolder
-	ItemID   string // ID du message ou du dossier
+	Entity   string // EntityMessage, EntityFolder ou EntityTag
+	ItemID   string // ID du message, du dossier ou du tag
 	Op       string
 	FolderID string // dossier cible (move, trash)
 	From     string // dossier du message au moment de l'action
@@ -240,7 +242,7 @@ func moveFolderCounts(ctx context.Context, x execer, from, to string, unread boo
 func (m *Mailbox) PendingActions(ctx context.Context, limit int) ([]Action, error) {
 	rows, err := m.sql.QueryContext(ctx, `
 SELECT id, entity, entity_id, payload, attempts, next_at FROM sync_queue
-WHERE entity IN (?, ?) AND status = ? ORDER BY id LIMIT ?`, EntityMessage, EntityFolder, StatusPending, limit)
+WHERE entity IN (?, ?, ?) AND status = ? ORDER BY id LIMIT ?`, EntityMessage, EntityFolder, EntityTag, StatusPending, limit)
 	if err != nil {
 		return nil, err
 	}

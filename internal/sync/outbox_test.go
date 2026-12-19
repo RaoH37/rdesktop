@@ -343,3 +343,95 @@ func TestFolderColorPendingThenRejected(t *testing.T) {
 		t.Fatalf("couleur après refus = %q, attendu celle du serveur", got)
 	}
 }
+
+func (f *fixture) tags(t *testing.T) map[string]Tag {
+	t.Helper()
+	tags, err := LoadTags(context.Background(), f.engine.Mailbox, f.engine.Vault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := map[string]Tag{}
+	for _, x := range tags {
+		m[x.ID] = x
+	}
+	return m
+}
+
+// Modification et suppression d'un tag : tout de suite en base, puis envoi
+// (nom et couleur lus dans la base, dernière valeur seulement).
+func TestTagActions(t *testing.T) {
+	f := newFixture(t)
+	f.srv.tags["64"] = &carbonio.Tag{ID: "64", Name: "Important", Color: 5}
+	f.srv.tags["65"] = &carbonio.Tag{ID: "65", Name: "Perso"}
+	f.run(t)
+	ctx := context.Background()
+	mb, v := f.engine.Mailbox, f.engine.Vault
+
+	n1, n2, c := "Urgent", "Très urgent", "#00AA00"
+	for _, step := range []struct{ name, color *string }{{&n1, nil}, {&n2, &c}} {
+		if ok, err := QueueTagUpdate(ctx, mb, v, "64", step.name, step.color, now); !ok || err != nil {
+			t.Fatalf("QueueTagUpdate : %v %v", ok, err)
+		}
+	}
+	if ok, err := QueueTagDelete(ctx, mb, "65", now); !ok || err != nil {
+		t.Fatalf("QueueTagDelete : %v %v", ok, err)
+	}
+	if got := f.tags(t); len(got) != 1 || got["64"].Name != n2 || got["64"].Color != c {
+		t.Fatalf("tags locaux = %+v", got)
+	}
+
+	res := f.run(t)
+	want := []string{"tag rename 64", "tag color 64", "tag delete 65"}
+	if res.Sent != 3 || !slices.Equal(f.srv.actions, want) {
+		t.Fatalf("envoi : %+v, actions = %q", res, f.srv.actions)
+	}
+	if s := f.srv.tags["64"]; s.Name != n2 || s.RGB != c || f.srv.tags["65"] != nil {
+		t.Fatalf("serveur : %+v %+v", s, f.srv.tags["65"])
+	}
+	if got := f.tags(t); len(got) != 1 || got["64"].Name != n2 {
+		t.Fatalf("tags après synchro = %+v", got)
+	}
+
+	// Supprimé entre-temps sur le serveur : le but est atteint.
+	f.srv.actions = nil
+	QueueTagDelete(ctx, mb, "64", now)
+	delete(f.srv.tags, "64")
+	if res := f.run(t); res.Sent != 1 || res.Rejected != 0 {
+		t.Fatalf("suppression déjà faite : %+v", res)
+	}
+}
+
+// Tant que l'envoi n'est pas confirmé, la lecture garde le nom local et ne
+// recrée pas un tag supprimé ; un refus rétablit l'état du serveur.
+func TestTagActionPendingThenRejected(t *testing.T) {
+	f := newFixture(t)
+	f.srv.tags["64"] = &carbonio.Tag{ID: "64", Name: "Important"}
+	f.srv.tags["65"] = &carbonio.Tag{ID: "65", Name: "Perso"}
+	f.run(t)
+	ctx := context.Background()
+	mb, v := f.engine.Mailbox, f.engine.Vault
+
+	name := "perso" // déjà pris (sans tenir compte de la casse) : refusé
+	QueueTagUpdate(ctx, mb, v, "64", &name, nil, now)
+	QueueTagDelete(ctx, mb, "65", now)
+	f.srv.actionErr = map[string]error{
+		"64": &carbonio.ServerError{Code: "service.FAILURE"},
+		"65": &carbonio.ServerError{Code: "service.FAILURE"},
+	}
+	if res := f.run(t); res.Sent != 0 || res.Pending != 2 {
+		t.Fatalf("faute passagère : %+v", res)
+	}
+	if got := f.tags(t); len(got) != 1 || got["64"].Name != "perso" {
+		t.Fatalf("état local écrasé par la lecture : %+v", got)
+	}
+
+	f.srv.actionErr = nil
+	f.engine.Now = func() time.Time { return now.Add(time.Hour) }
+	res := f.run(t)
+	if res.Rejected != 1 || res.Sent != 1 {
+		t.Fatalf("envoi : %+v", res)
+	}
+	if got := f.tags(t); len(got) != 1 || got["64"].Name != "Important" {
+		t.Fatalf("après refus = %+v, attendu l'état du serveur", got)
+	}
+}

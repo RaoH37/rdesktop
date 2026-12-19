@@ -30,7 +30,7 @@ var (
 	// ErrServer : le serveur a répondu par une faute SOAP (voir FaultCode).
 	ErrServer = errors.New("erreur Carbonio")
 	// ErrAlreadyExists : un élément de ce nom existe déjà (mail.ALREADY_EXISTS).
-	ErrAlreadyExists = errors.New("un dossier de ce nom existe déjà")
+	ErrAlreadyExists = errors.New("nom déjà utilisé")
 	// ErrInvalidName : nom refusé par le serveur (mail.INVALID_NAME).
 	ErrInvalidName = errors.New("nom refusé par le serveur")
 )

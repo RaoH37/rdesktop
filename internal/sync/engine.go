@@ -60,6 +60,9 @@ type Remote interface {
 	CreateFolder(ctx context.Context, parentID, name string) (carbonio.Folder, error)
 	Tags(ctx context.Context) ([]carbonio.Tag, error)
 	CreateTag(ctx context.Context, name, color string) (carbonio.Tag, error)
+	RenameTag(ctx context.Context, id, name string) error
+	SetTagColor(ctx context.Context, id, color string) error
+	DeleteTag(ctx context.Context, id string) error
 }
 
 // Connector fournit un Remote authentifié. renew vaut true quand le token

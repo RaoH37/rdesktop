@@ -14,8 +14,9 @@ import (
 // passe : la lecture qui suit voit donc l'état du serveur déjà à jour.
 //
 // Une action par élément et par appel (MsgActionRequest pour un message,
-// FolderActionRequest pour la couleur d'un dossier, lue dans la base au
-// moment de l'envoi), dans l'ordre où l'utilisateur les a faites :
+// FolderActionRequest pour la couleur d'un dossier, TagActionRequest pour le
+// nom, la couleur ou la suppression d'un tag ; nom et couleur sont lus dans
+// la base au moment de l'envoi), dans l'ordre où l'utilisateur les a faites :
 //   - succès : l'action est retirée de la file ;
 //   - serveur injoignable, token refusé, connexion impossible : l'envoi
 //     s'arrête, l'action reste en attente sans compter d'échec, la passe
@@ -25,7 +26,8 @@ import (
 //     abandon après MaxAttempts ;
 //   - refus définitif (message ou dossier introuvable, droits…) : l'action
 //     passe en erreur et les dossiers concernés seront relus entièrement par
-//     cette même passe, ce qui annule localement l'action (le serveur fait foi).
+//     cette même passe, ce qui annule localement l'action (le serveur fait foi ;
+//     les tags sont de toute façon relus à chaque passe).
 //     Result.Rejected permet de prévenir l'utilisateur.
 
 // MaxAttempts : nombre d'échecs passagers avant d'abandonner une action.
@@ -99,6 +101,9 @@ func (e *Engine) flushQueue(ctx context.Context, res *Result) error {
 // send envoie une action au serveur. Couleur d'un dossier : la valeur
 // envoyée est celle de la base à cet instant (la dernière choisie).
 func (e *Engine) send(ctx context.Context, a store.Action) error {
+	if a.Entity == store.EntityTag {
+		return e.sendTag(ctx, a)
+	}
 	if a.Entity == store.EntityFolder {
 		color, err := localFolderColor(ctx, e.Mailbox, e.Vault, a.ItemID)
 		if errors.Is(err, store.ErrNotFound) {
@@ -118,10 +123,35 @@ func (e *Engine) send(ctx context.Context, a store.Action) error {
 	})
 }
 
+// sendTag envoie une action sur un tag : nom ou couleur actuels dans la
+// base, ou suppression.
+func (e *Engine) sendTag(ctx context.Context, a store.Action) error {
+	if a.Op == store.OpDelete {
+		return e.do(ctx, func(r Remote) error { return r.DeleteTag(ctx, a.ItemID) })
+	}
+	t, err := localTag(ctx, e.Mailbox, e.Vault, a.ItemID)
+	if errors.Is(err, store.ErrNotFound) {
+		return carbonio.ErrNotFound // tag supprimé entre-temps
+	}
+	if err != nil {
+		return err
+	}
+	switch a.Op {
+	case store.OpRename:
+		return e.do(ctx, func(r Remote) error { return r.RenameTag(ctx, a.ItemID, t.Name) })
+	case store.OpColor:
+		return e.do(ctx, func(r Remote) error { return r.SetTagColor(ctx, a.ItemID, t.Color) })
+	}
+	return fmt.Errorf("tag : %w %q", store.ErrUnknownOp, a.Op)
+}
+
 // itemKey : clé de journal de l'élément visé (ID seulement).
 func itemKey(a store.Action) string {
-	if a.Entity == store.EntityFolder {
+	switch a.Entity {
+	case store.EntityFolder:
 		return "folder"
+	case store.EntityTag:
+		return "tag"
 	}
 	return "msg_id"
 }

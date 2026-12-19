@@ -127,6 +127,18 @@ func sealTag(v *vault.Vault, t carbonio.Tag) store.Tag {
 	}
 }
 
+func openTag(v *vault.Vault, t store.Tag) (Tag, error) {
+	name, err := v.OpenString(t.Name, tagAAD(t.ID, "name"))
+	if err != nil {
+		return Tag{}, fmt.Errorf("tag %s: %w", t.ID, err)
+	}
+	color, err := v.OpenString(t.Color, tagAAD(t.ID, "color"))
+	if err != nil {
+		return Tag{}, fmt.Errorf("tag %s: %w", t.ID, err)
+	}
+	return Tag{ID: t.ID, Name: name, Color: color, Unread: t.Unread, Count: t.Count}, nil
+}
+
 // LoadTags lit et déchiffre les tags de la base locale.
 func LoadTags(ctx context.Context, mb *store.Mailbox, v *vault.Vault) ([]Tag, error) {
 	rows, err := mb.ListTags(ctx)
@@ -134,18 +146,43 @@ func LoadTags(ctx context.Context, mb *store.Mailbox, v *vault.Vault) ([]Tag, er
 		return nil, err
 	}
 	out := make([]Tag, 0, len(rows))
-	for _, t := range rows {
-		name, err := v.OpenString(t.Name, tagAAD(t.ID, "name"))
+	for _, r := range rows {
+		t, err := openTag(v, r)
 		if err != nil {
-			return nil, fmt.Errorf("tag %s: %w", t.ID, err)
+			return nil, err
 		}
-		color, err := v.OpenString(t.Color, tagAAD(t.ID, "color"))
-		if err != nil {
-			return nil, fmt.Errorf("tag %s: %w", t.ID, err)
-		}
-		out = append(out, Tag{ID: t.ID, Name: name, Color: color, Unread: t.Unread, Count: t.Count})
+		out = append(out, t)
 	}
 	return out, nil
+}
+
+// localTag : tag de la base, déchiffré (nom et couleur à envoyer).
+func localTag(ctx context.Context, mb *store.Mailbox, v *vault.Vault, id string) (Tag, error) {
+	r, err := mb.GetTag(ctx, id)
+	if err != nil {
+		return Tag{}, err
+	}
+	return openTag(v, r)
+}
+
+// QueueTagUpdate change tout de suite le nom et/ou la couleur d'un tag dans
+// la base (chiffrés ; nil : inchangé) et ajoute leur envoi à la file. Faux si
+// le tag n'existe pas.
+func QueueTagUpdate(ctx context.Context, mb *store.Mailbox, v *vault.Vault, id string, name, color *string, now time.Time) (bool, error) {
+	var sealedName, sealedColor []byte
+	if name != nil {
+		sealedName = v.SealString(*name, tagAAD(id, "name"))
+	}
+	if color != nil {
+		sealedColor = v.SealString(*color, tagAAD(id, "color"))
+	}
+	return mb.QueueTagUpdate(ctx, id, sealedName, sealedColor, now.UnixMilli())
+}
+
+// QueueTagDelete supprime tout de suite un tag de la base et ajoute sa
+// suppression à la file. Faux si le tag n'existe pas.
+func QueueTagDelete(ctx context.Context, mb *store.Mailbox, id string, now time.Time) (bool, error) {
+	return mb.QueueTagDelete(ctx, id, now.UnixMilli())
 }
 
 func sealMessage(v *vault.Vault, m carbonio.Message) (store.Message, error) {

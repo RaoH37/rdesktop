@@ -2,11 +2,14 @@ package ui
 
 import (
 	"cmp"
+	"context"
 	"slices"
 	"strings"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
@@ -80,21 +83,47 @@ func (h *homeScreen) newTagSection() fyne.CanvasObject {
 	// Pas de sélection : un clic sur un tag ne fait rien pour l'instant.
 	h.tagList.OnSelected = func(widget.ListItemID) { h.tagList.UnselectAll() }
 	header := newSectionHeader(tagIcon, "Tags", func(pos fyne.Position) {
-		menu := fyne.NewMenu("", fyne.NewMenuItem("Ajouter un tag…", h.askTag))
+		menu := fyne.NewMenu("", fyne.NewMenuItem("Ajouter un tag…", func() { h.askTag(nil) }))
 		widget.ShowPopUpMenuAtPosition(menu, h.c.win.Canvas(), pos)
 	})
 	return container.NewBorder(header, nil, nil, nil, h.tagList)
 }
 
-// tagMenu : clic droit sur un tag. Modifier et Supprimer demandent
-// TagActionRequest, absente de gosoap pour l'instant : grisés.
+// tagMenu : clic droit sur un tag : le modifier (nom, couleur) ou le supprimer.
 func (h *homeScreen) tagMenu(index int, pos fyne.Position) {
 	if index >= len(h.tags) {
 		return
 	}
-	edit := fyne.NewMenuItem("Modifier…", nil)
-	edit.Disabled = true
-	del := fyne.NewMenuItem("Supprimer", nil)
-	del.Disabled = true
-	widget.ShowPopUpMenuAtPosition(fyne.NewMenu("", edit, del), h.c.win.Canvas(), pos)
+	t := h.tags[index]
+	menu := fyne.NewMenu("",
+		fyne.NewMenuItem("Modifier…", func() { h.askTag(&t) }),
+		fyne.NewMenuItem("Supprimer", func() { h.confirmDeleteTag(t) }),
+	)
+	widget.ShowPopUpMenuAtPosition(menu, h.c.win.Canvas(), pos)
+}
+
+// confirmDeleteTag : suppression d'un tag après confirmation (les messages
+// perdent ce tag sur le serveur).
+func (h *homeScreen) confirmDeleteTag(t appsync.Tag) {
+	sess := h.sess
+	msg := "Supprimer le tag « " + t.Name + " » ?\nLes messages qui le portent le perdront."
+	d := dialog.NewConfirm("Supprimer le tag", msg, func(ok bool) {
+		if !ok {
+			return
+		}
+		background(10*time.Second,
+			func(ctx context.Context) (struct{}, error) { return struct{}{}, sess.DeleteTag(ctx, t.ID) },
+			func(_ struct{}, err error) {
+				if h.c.sess != sess {
+					return
+				}
+				if err != nil {
+					dialog.ShowInformation("Supprimer le tag", userMessage(err), h.c.win)
+				}
+				h.reloadTags()
+			})
+	}, h.c.win)
+	d.SetConfirmText("Supprimer")
+	d.SetDismissText("Annuler")
+	d.Show()
 }

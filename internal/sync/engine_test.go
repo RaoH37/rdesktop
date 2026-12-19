@@ -246,6 +246,57 @@ func (s *fakeServer) CreateTag(ctx context.Context, name, color string) (carboni
 	return *t, nil
 }
 
+func (s *fakeServer) tagAction(id, what string) (*carbonio.Tag, error) {
+	if err := s.check("TagAction"); err != nil {
+		return nil, err
+	}
+	s.actions = append(s.actions, strings.TrimSpace("tag "+what+" "+id))
+	if err := s.actionErr[id]; err != nil {
+		return nil, err
+	}
+	t := s.tags[id]
+	if t == nil {
+		return nil, carbonio.ErrNotFound
+	}
+	return t, nil
+}
+
+func (s *fakeServer) RenameTag(ctx context.Context, id, name string) error {
+	t, err := s.tagAction(id, "rename")
+	if err != nil {
+		return err
+	}
+	for _, o := range s.tags {
+		if o.ID != id && strings.EqualFold(o.Name, name) {
+			return &carbonio.ServerError{Code: "mail.ALREADY_EXISTS"}
+		}
+	}
+	t.Name = name
+	return nil
+}
+
+func (s *fakeServer) SetTagColor(ctx context.Context, id, color string) error {
+	t, err := s.tagAction(id, "color")
+	if err != nil {
+		return err
+	}
+	t.Color, t.RGB = 0, ""
+	if strings.HasPrefix(color, "#") {
+		t.RGB = color
+	} else if color != "" {
+		t.Color, _ = strconv.Atoi(color)
+	}
+	return nil
+}
+
+func (s *fakeServer) DeleteTag(ctx context.Context, id string) error {
+	if _, err := s.tagAction(id, "delete"); err != nil {
+		return err
+	}
+	delete(s.tags, id)
+	return nil
+}
+
 func (s *fakeServer) SetFolderColor(ctx context.Context, id, color string) error {
 	if err := s.check("FolderAction"); err != nil {
 		return err

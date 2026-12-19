@@ -1,0 +1,1 @@
+{"Body":{"Fault":{"Code":{"Value":"soap:Sender"},"Reason":{"Text":"no such tag: 99"},"Detail":{"Error":{"_jsns":"urn:zimbra","Code":"mail.NO_SUCH_TAG","a":[{"n":"itemId","t":"IID","_content":"99"}]}}},"_jsns":"urn:zimbraSoap"}}
