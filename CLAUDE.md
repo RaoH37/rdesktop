@@ -207,8 +207,8 @@ et la placer dans `testdata/`.
   (sa catégorie : `unreachable`, `server:<code>`…), **jamais** par son texte, qui peut citer une adresse
   (message d'une faute SOAP) ou un chemin. Nouvelle erreur sentinelle → `applog.RegisterKind` dans un `init`.
   Niveau Info par défaut.
-  **Mode debug** : préférence du compte (`PrefDebug` dans account.db, `Session.SetDebug`, bouton « Diagnostic… »
-  de l'UI, pas de variable d'environnement), conservée jusqu'à ce que l'utilisateur la désactive. Il fait passer
+  **Mode debug** : préférence du compte (`PrefDebug` dans account.db, `Session.SetDebug`, menu Fichier > « Diagnostic… »,
+  pas de variable d'environnement), conservée jusqu'à ce que l'utilisateur la désactive. Il fait passer
   le journal du compte au niveau Debug (`applog.WithLevel` + `slog.LevelVar`, sans toucher aux autres comptes)
   et trace les échanges SOAP complets dans `accounts/<id>/soap-debug.log` (`applog.Trace`, 20 Mio tournants).
   Cette trace contient des données personnelles en clair (gosoap ne masque que les secrets) : avertissement

@@ -113,7 +113,7 @@ func (h *homeScreen) showDebugBanner() {
 }
 
 func newDebugBanner() *widget.Label {
-	l := widget.NewLabelWithStyle("Mode debug actif : les échanges avec le serveur sont enregistrés (menu Diagnostic).",
+	l := widget.NewLabelWithStyle("Mode debug actif : les échanges avec le serveur sont enregistrés (Fichier > Diagnostic…).",
 		fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	l.Importance = widget.WarningImportance
 	l.Truncation = fyne.TextTruncateEllipsis

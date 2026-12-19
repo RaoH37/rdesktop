@@ -32,6 +32,7 @@ type controller struct {
 	th   *appTheme
 	svc  *account.Service
 	sess *account.Session // nil tant qu'aucun compte n'est ouvert
+	home *homeScreen      // écran principal affiché, sinon nil
 }
 
 // Run affiche l'application et bloque jusqu'à la fermeture de la fenêtre.
@@ -55,20 +56,32 @@ func (c *controller) showStart() {
 		c.setScreen(errorScreen("Impossible de lire la liste des comptes : " + err.Error()))
 		return
 	}
-	c.updateMenu(len(accounts))
 	if len(accounts) == 0 {
-		c.showCreate(false)
+		c.showCreate(nil)
 		return
 	}
 	c.showPicker(accounts)
 }
 
-// updateMenu reconstruit le menu principal. « Changer de compte » n'y figure
-// que s'il y a plusieurs comptes.
+// updateMenu reconstruit le menu principal selon l'écran affiché et le
+// nombre de comptes :
+//   - Synchroniser, Diagnostic… : sur l'écran principal ;
+//   - Ajouter un nouveau compte… : s'il existe déjà un compte (sinon le
+//     formulaire d'ajout est affiché) ;
+//   - Changer de compte : compte ouvert et au moins un autre compte.
 func (c *controller) updateMenu(accounts int) {
 	file := fyne.NewMenu("Fichier")
-	if accounts > 1 {
-		file.Items = append(file.Items, fyne.NewMenuItem("Changer de compte", c.switchAccount))
+	add := func(items ...*fyne.MenuItem) { file.Items = append(file.Items, items...) }
+	if h := c.home; h != nil {
+		add(fyne.NewMenuItem("Synchroniser", h.syncNow),
+			fyne.NewMenuItem("Diagnostic…", h.showDiagnostic),
+			fyne.NewMenuItemSeparator())
+	}
+	if accounts > 0 {
+		add(fyne.NewMenuItem("Ajouter un nouveau compte…", c.addAccount))
+	}
+	if accounts > 1 && c.sess != nil {
+		add(fyne.NewMenuItem("Changer de compte", c.switchAccount))
 	}
 	// Fyne ajoute « Quitter » au premier menu : « Fichier » n'est jamais vide.
 	c.win.SetMainMenu(fyne.NewMainMenu(file,
@@ -76,11 +89,22 @@ func (c *controller) updateMenu(accounts int) {
 	))
 }
 
-// refreshMenu met le menu à jour après un ajout de compte.
+// refreshMenu met le menu à jour (à chaque changement d'écran).
 func (c *controller) refreshMenu() {
 	if accounts, err := c.svc.List(context.Background()); err == nil {
 		c.updateMenu(len(accounts))
 	}
+}
+
+// addAccount affiche le formulaire d'ajout. « Annuler » revient à l'écran
+// quitté : l'écran principal tel quel (la session reste ouverte), sinon le
+// démarrage.
+func (c *controller) addAccount() {
+	back := c.showStart
+	if h := c.home; h != nil {
+		back = func() { c.showScreen(h.root, h) }
+	}
+	c.showCreate(back)
 }
 
 func (c *controller) switchAccount() {
@@ -95,8 +119,13 @@ func (c *controller) closeSession() {
 	}
 }
 
-func (c *controller) setScreen(content fyne.CanvasObject) {
+func (c *controller) setScreen(content fyne.CanvasObject) { c.showScreen(content, nil) }
+
+// showScreen affiche content ; home : l'écran principal s'il s'agit de lui.
+func (c *controller) showScreen(content fyne.CanvasObject, home *homeScreen) {
+	c.home = home
 	c.win.SetContent(content)
+	c.refreshMenu()
 }
 
 // background exécute work hors du thread UI puis done sur le thread UI.

@@ -117,7 +117,7 @@ func (c *controller) showPicker(accounts []store.Account) {
 	})
 	remove.Importance = widget.DangerImportance
 
-	add := widget.NewButton("Ajouter un compte", func() { c.showCreate(true) })
+	add := widget.NewButton("Ajouter un compte", func() { c.showCreate(c.showStart) })
 
 	c.setScreen(card(460,
 		widget.NewLabelWithStyle("Choisir un compte", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),

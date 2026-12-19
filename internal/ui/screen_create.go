@@ -14,9 +14,9 @@ import (
 	"github.com/RaoH37/rdesktop/internal/account"
 )
 
-// showCreate affiche le formulaire d'ajout de compte. cancelable : un bouton
-// « Annuler » ramène à la sélection (absent quand c'est le premier compte).
-func (c *controller) showCreate(cancelable bool) {
+// showCreate affiche le formulaire d'ajout de compte. cancel : action du
+// bouton « Annuler » (nil : pas de bouton, c'est le premier compte).
+func (c *controller) showCreate(cancel func()) {
 	email := widget.NewEntry()
 	email.SetPlaceHolder("prenom.nom@exemple.fr")
 	password := widget.NewPasswordEntry()
@@ -96,8 +96,8 @@ func (c *controller) showCreate(cancelable bool) {
 					c.showError(status, err)
 					return
 				}
+				c.closeSession() // compte ouvert avant l'ajout
 				c.sess = sess
-				c.refreshMenu()
 				c.showHome()
 			})
 	})
@@ -106,8 +106,8 @@ func (c *controller) showCreate(cancelable bool) {
 	activity.Hide()
 
 	buttons := container.NewHBox(activity, submit)
-	if cancelable {
-		buttons.Objects = append([]fyne.CanvasObject{widget.NewButton("Annuler", c.showStart)}, buttons.Objects...)
+	if cancel != nil {
+		buttons.Objects = append([]fyne.CanvasObject{widget.NewButton("Annuler", cancel)}, buttons.Objects...)
 	}
 
 	title := widget.NewLabelWithStyle("Ajouter un nouveau compte de messagerie", fyne.TextAlignCenter, fyne.TextStyle{Bold: true})

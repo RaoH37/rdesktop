@@ -21,6 +21,7 @@ type homeScreen struct {
 	c    *controller
 	sess *account.Session
 
+	root        fyne.CanvasObject // écran complet, réaffiché après « Annuler » d'un ajout de compte
 	status      *widget.Label
 	debugBanner *widget.Label
 	top         *fyne.Container // en-tête, statut et bandeau
@@ -47,15 +48,8 @@ func (c *controller) buildHome() *homeScreen {
 
 	h.status = widget.NewLabel("")
 	h.status.Truncation = fyne.TextTruncateEllipsis
-	syncBtn := widget.NewButton("Synchroniser", func() {
-		h.asking = false
-		h.sess.SyncNow()
-	})
-	header := container.NewBorder(nil, nil,
-		widget.NewLabelWithStyle(h.sess.Account.Email, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		container.NewHBox(syncBtn, widget.NewButton("Diagnostic…", h.showDiagnostic),
-			widget.NewButton("Changer de compte", c.switchAccount)),
-	)
+	// Synchroniser, Diagnostic… et Changer de compte : menu Fichier (updateMenu).
+	header := widget.NewLabelWithStyle(h.sess.Account.Email, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	h.debugBanner = newDebugBanner()
 
 	h.tree = widget.NewTree(
@@ -104,7 +98,8 @@ func (c *controller) buildHome() *homeScreen {
 	split.Offset = 0.18
 
 	h.top = container.NewVBox(header, h.status, h.debugBanner, widget.NewSeparator())
-	c.setScreen(container.NewBorder(h.top, nil, nil, nil, split))
+	h.root = container.NewBorder(h.top, nil, nil, nil, split)
+	c.showScreen(h.root, h)
 	h.showDebugBanner()
 
 	h.reload()
@@ -125,6 +120,12 @@ func (c *controller) buildHome() *homeScreen {
 			})
 		})
 	return h
+}
+
+// syncNow : action « Synchroniser » du menu.
+func (h *homeScreen) syncNow() {
+	h.asking = false
+	h.sess.SyncNow()
 }
 
 func (h *homeScreen) showStatus(st appsync.Status) {
