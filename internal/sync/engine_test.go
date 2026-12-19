@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -474,7 +475,7 @@ func TestLoopReportsStatus(t *testing.T) {
 	statuses := make(chan Status, 10)
 	done := make(chan struct{})
 	go func() {
-		f.engine.Loop(ctx, time.Hour, nil, func(s Status) { statuses <- s })
+		f.engine.Loop(ctx, Every(time.Hour), func(s Status) { statuses <- s })
 		close(done)
 	}()
 	if s := <-statuses; !s.Running {
@@ -574,5 +575,45 @@ func TestOnChangeProgressive(t *testing.T) {
 	}
 	if s := snaps[len(snaps)-1]; s.inbox != 3 || s.other != 3 {
 		t.Fatalf("dernier OnChange = %+v", s)
+	}
+}
+
+// Un nouvel intervalle s'applique à l'attente en cours, sans lancer de passe
+// s'il n'est pas encore écoulé.
+func TestLoopReschedule(t *testing.T) {
+	f := newFixture(t)
+	var interval atomic.Int64
+	interval.Store(int64(time.Hour))
+	resched := make(chan struct{}, 1)
+	sch := Schedule{Interval: func() time.Duration { return time.Duration(interval.Load()) }, Reschedule: resched}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	statuses := make(chan Status, 10)
+	done := make(chan struct{})
+	go func() {
+		f.engine.Loop(ctx, sch, func(s Status) { statuses <- s })
+		close(done)
+	}()
+	defer func() { cancel(); <-done }()
+	<-statuses // début de la première passe
+	<-statuses // fin
+
+	interval.Store(int64(2 * time.Hour)) // plus long : rien ne doit partir
+	resched <- struct{}{}
+	select {
+	case s := <-statuses:
+		t.Fatalf("passe inattendue : %+v", s)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	interval.Store(int64(time.Millisecond)) // déjà écoulé : passe tout de suite
+	resched <- struct{}{}
+	select {
+	case s := <-statuses:
+		if !s.Running {
+			t.Fatalf("état = %+v", s)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("pas de passe après le nouvel intervalle")
 	}
 }

@@ -65,7 +65,7 @@ func (c *controller) showStart() {
 
 // updateMenu reconstruit le menu principal selon l'écran affiché et le
 // nombre de comptes :
-//   - Synchroniser, Diagnostic… : sur l'écran principal ;
+//   - Synchroniser, Propriétés du compte…, Diagnostic… : sur l'écran principal ;
 //   - Ajouter un nouveau compte… : s'il existe déjà un compte (sinon le
 //     formulaire d'ajout est affiché) ;
 //   - Changer de compte : compte ouvert et au moins un autre compte ;
@@ -75,6 +75,7 @@ func (c *controller) updateMenu(accounts int) {
 	add := func(items ...*fyne.MenuItem) { file.Items = append(file.Items, items...) }
 	if h := c.home; h != nil {
 		add(fyne.NewMenuItem("Synchroniser", h.syncNow),
+			fyne.NewMenuItem("Propriétés du compte…", h.showProperties),
 			fyne.NewMenuItem("Diagnostic…", h.showDiagnostic),
 			fyne.NewMenuItemSeparator())
 	}

@@ -218,7 +218,7 @@ func TestSendingResetAtStart(t *testing.T) {
 	lctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
-		f.engine.Loop(lctx, time.Hour, nil, func(s Status) { statuses <- s })
+		f.engine.Loop(lctx, Every(time.Hour), func(s Status) { statuses <- s })
 		close(done)
 	}()
 	<-statuses

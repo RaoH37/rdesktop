@@ -1,0 +1,79 @@
+package ui
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"time"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/widget"
+)
+
+// syncIntervalChoices : intervalles proposés dans les propriétés du compte.
+var syncIntervalChoices = []time.Duration{
+	time.Minute, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute,
+	15 * time.Minute, 30 * time.Minute, time.Hour,
+}
+
+// intervalLabel : « 5 min », « 1 h », « 1 h 30 ».
+func intervalLabel(d time.Duration) string {
+	m := int(d.Round(time.Minute).Minutes())
+	switch {
+	case m < 60:
+		return fmt.Sprintf("%d min", m)
+	case m%60 == 0:
+		return fmt.Sprintf("%d h", m/60)
+	default:
+		return fmt.Sprintf("%d h %02d", m/60, m%60)
+	}
+}
+
+// intervalOptions : choix proposés, avec la valeur actuelle si elle n'en
+// fait pas partie, dans l'ordre croissant.
+func intervalOptions(current time.Duration) []time.Duration {
+	opts := slices.Clone(syncIntervalChoices)
+	if !slices.Contains(opts, current) {
+		opts = append(opts, current)
+		slices.Sort(opts)
+	}
+	return opts
+}
+
+// showProperties : propriétés du compte ouvert (menu Fichier).
+func (h *homeScreen) showProperties() {
+	c, sess := h.c, h.sess
+
+	opts := intervalOptions(sess.SyncInterval())
+	labels := make([]string, len(opts))
+	for i, d := range opts {
+		labels[i] = intervalLabel(d)
+	}
+	interval := widget.NewSelect(labels, nil)
+	interval.SetSelectedIndex(slices.Index(opts, sess.SyncInterval()))
+
+	items := []*widget.FormItem{
+		widget.NewFormItem("Synchroniser toutes les", interval),
+	}
+	items[0].HintText = "Les actions (lu, déplacer, supprimer…) partent aussitôt."
+
+	d := dialog.NewForm("Propriétés du compte", "Enregistrer", "Annuler", items, func(ok bool) {
+		if !ok {
+			return
+		}
+		every := opts[interval.SelectedIndex()]
+		if every == sess.SyncInterval() {
+			return
+		}
+		background(10*time.Second,
+			func(ctx context.Context) (struct{}, error) { return struct{}{}, sess.SetSyncInterval(ctx, every) },
+			func(_ struct{}, err error) {
+				if err != nil {
+					dialog.ShowInformation("Propriétés du compte", userMessage(err), c.win)
+				}
+			})
+	}, c.win)
+	d.Resize(fyne.NewSize(460, 0))
+	d.Show()
+}

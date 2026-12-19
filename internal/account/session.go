@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/RaoH37/rdesktop/internal/applog"
@@ -35,10 +36,12 @@ type Session struct {
 	level  slog.LevelVar // Debug en mode debug
 	trace  *applog.Trace // trace SOAP, active en mode debug
 
-	syncCancel context.CancelFunc
-	syncDone   chan struct{}
-	syncWake   chan struct{}
-	engine     *appsync.Engine // nil sans synchronisation
+	syncCancel  context.CancelFunc
+	syncDone    chan struct{}
+	syncWake    chan struct{}
+	syncResched chan struct{}   // SetSyncInterval → Loop
+	syncEvery   atomic.Int64    // intervalle (time.Duration) ; 0 : défaut
+	engine      *appsync.Engine // nil sans synchronisation
 }
 
 // Online indique si la dernière connexion au serveur a réussi.

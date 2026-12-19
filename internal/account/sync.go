@@ -2,6 +2,7 @@ package account
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strconv"
 	"time"
@@ -10,8 +11,61 @@ import (
 	appsync "github.com/RaoH37/rdesktop/internal/sync"
 )
 
-// SyncInterval : délai entre deux passes de synchronisation.
-const SyncInterval = 5 * time.Minute
+// Intervalle entre deux passes de synchronisation : préférence du compte
+// (PrefSyncInterval, en minutes), modifiable pendant la synchronisation.
+const (
+	DefaultSyncInterval = 5 * time.Minute
+	MinSyncInterval     = time.Minute
+	MaxSyncInterval     = 24 * time.Hour
+	PrefSyncInterval    = "sync_interval"
+)
+
+// SyncInterval renvoie l'intervalle de synchronisation du compte.
+func (s *Session) SyncInterval() time.Duration {
+	if d := time.Duration(s.syncEvery.Load()); d > 0 {
+		return d
+	}
+	return DefaultSyncInterval
+}
+
+// SetSyncInterval enregistre l'intervalle de synchronisation (arrondi à la
+// minute, entre MinSyncInterval et MaxSyncInterval). Il s'applique à
+// l'attente en cours, sans lancer de passe.
+func (s *Session) SetSyncInterval(ctx context.Context, d time.Duration) error {
+	d = d.Round(time.Minute)
+	if d < MinSyncInterval || d > MaxSyncInterval {
+		return fmt.Errorf("%w : intervalle de synchronisation entre %d min et %d h",
+			ErrInvalidInput, int(MinSyncInterval.Minutes()), int(MaxSyncInterval.Hours()))
+	}
+	if err := s.Mailbox.SetPref(ctx, PrefSyncInterval, strconv.Itoa(int(d.Minutes()))); err != nil {
+		return err
+	}
+	s.syncEvery.Store(int64(d))
+	s.log().Info("intervalle de synchronisation modifié", "minutes", int(d.Minutes()))
+	s.mu.Lock()
+	resched := s.syncResched
+	s.mu.Unlock()
+	if resched != nil {
+		select {
+		case resched <- struct{}{}:
+		default: // un recalcul est déjà en attente
+		}
+	}
+	return nil
+}
+
+// loadSyncInterval lit la préférence (valeur absente ou incorrecte : défaut).
+func (s *Session) loadSyncInterval(ctx context.Context) {
+	v, ok, err := s.Mailbox.GetPref(ctx, PrefSyncInterval)
+	if err != nil || !ok {
+		return
+	}
+	if n, err := strconv.Atoi(v); err == nil {
+		if d := time.Duration(n) * time.Minute; d >= MinSyncInterval && d <= MaxSyncInterval {
+			s.syncEvery.Store(int64(d))
+		}
+	}
+}
 
 // RemoteFactory crée l'accès à la boîte du serveur à partir d'un token
 // (carbonio.Client.Mailbox en production, un faux serveur dans les tests).
@@ -41,14 +95,14 @@ func (s *Session) StartSync(onStatus func(appsync.Status), onChange func()) {
 		Mailbox: s.Mailbox, Vault: s.Vault, MailDir: s.Account.MailDir,
 		BodyDays: days, Connect: s.remote, OnChange: onChange, Log: s.log(),
 	}
-	s.log().Info("synchronisation démarrée", "body_days", days)
+	s.log().Info("synchronisation démarrée", "body_days", days, "interval_min", int(s.SyncInterval().Minutes()))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	wake := make(chan struct{}, 1)
-	s.syncCancel, s.syncDone, s.syncWake, s.engine = cancel, done, wake, engine
+	wake, resched := make(chan struct{}, 1), make(chan struct{}, 1)
+	s.syncCancel, s.syncDone, s.syncWake, s.syncResched, s.engine = cancel, done, wake, resched, engine
 	go func() {
 		defer close(done)
-		engine.Loop(ctx, SyncInterval, wake, onStatus)
+		engine.Loop(ctx, appsync.Schedule{Interval: s.SyncInterval, Wake: wake, Reschedule: resched}, onStatus)
 	}()
 }
 
@@ -70,7 +124,7 @@ func (s *Session) SyncNow() {
 func (s *Session) stopSync() {
 	s.mu.Lock()
 	cancel, done := s.syncCancel, s.syncDone
-	s.syncCancel, s.syncDone, s.syncWake, s.engine = nil, nil, nil, nil
+	s.syncCancel, s.syncDone, s.syncWake, s.syncResched, s.engine = nil, nil, nil, nil, nil
 	s.mu.Unlock()
 	if cancel != nil {
 		cancel()

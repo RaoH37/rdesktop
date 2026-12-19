@@ -16,12 +16,29 @@ type Status struct {
 // RetryDelay : délai avant une nouvelle passe après une erreur.
 const RetryDelay = time.Minute
 
-// Loop fait une passe tout de suite, puis toutes les interval, ou dès qu'un
-// signal arrive sur wake. Après une erreur, la passe suivante a lieu après
-// RetryDelay (si interval est plus long). S'arrête avec ctx.
+// Schedule règle le rythme de Loop.
+type Schedule struct {
+	// Interval : délai entre la fin d'une passe et la suivante, relu à
+	// chaque attente (préférence modifiable pendant la boucle).
+	Interval func() time.Duration
+	// Wake : passe immédiate (peut être nil).
+	Wake <-chan struct{}
+	// Reschedule : Interval a changé ; l'attente en cours est recalculée
+	// depuis la fin de la dernière passe, sans lancer de passe (peut être nil).
+	Reschedule <-chan struct{}
+}
+
+// Every : Schedule à intervalle fixe.
+func Every(d time.Duration) Schedule {
+	return Schedule{Interval: func() time.Duration { return d }}
+}
+
+// Loop fait une passe tout de suite, puis toutes les sch.Interval, ou dès
+// qu'un signal arrive sur sch.Wake. Après une erreur, la passe suivante a
+// lieu après RetryDelay (si l'intervalle est plus long). S'arrête avec ctx.
 // onStatus (peut être nil) est appelé au début et à la fin de chaque passe,
 // depuis la goroutine de Loop.
-func (e *Engine) Loop(ctx context.Context, interval time.Duration, wake <-chan struct{}, onStatus func(Status)) {
+func (e *Engine) Loop(ctx context.Context, sch Schedule, onStatus func(Status)) {
 	e.CleanTemp()
 	// Actions interrompues par un arrêt de l'appli : à renvoyer. En cas
 	// d'échec, elles le seront au prochain lancement.
@@ -45,18 +62,31 @@ func (e *Engine) Loop(ctx context.Context, interval time.Duration, wake <-chan s
 		}
 		report(st)
 
-		delay := interval
-		if err != nil && RetryDelay < delay {
+		if !wait(ctx, sch, time.Now(), err != nil) {
+			return
+		}
+	}
+}
+
+// wait attend la passe suivante : faux si ctx est annulé.
+func wait(ctx context.Context, sch Schedule, lastEnd time.Time, failed bool) bool {
+	for {
+		delay := sch.Interval()
+		if failed && RetryDelay < delay {
 			delay = RetryDelay
 		}
-		timer := time.NewTimer(delay)
+		timer := time.NewTimer(time.Until(lastEnd.Add(delay)))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return
-		case <-wake:
+			return false
+		case <-sch.Wake:
 			timer.Stop()
+			return true
 		case <-timer.C:
+			return true
+		case <-sch.Reschedule:
+			timer.Stop() // nouvel intervalle : nouveau calcul
 		}
 	}
 }

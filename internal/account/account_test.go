@@ -227,3 +227,31 @@ func TestDelete(t *testing.T) {
 		t.Fatal("compte non supprimé")
 	}
 }
+
+func TestSyncIntervalPref(t *testing.T) {
+	s, _ := newService(t)
+	ctx := context.Background()
+	sess := create(t, s, alice)
+	if d := sess.SyncInterval(); d != DefaultSyncInterval {
+		t.Fatalf("par défaut = %v", d)
+	}
+	for _, bad := range []time.Duration{0, 20 * time.Second, 25 * time.Hour} {
+		if err := sess.SetSyncInterval(ctx, bad); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("%v : err = %v", bad, err)
+		}
+	}
+	if err := sess.SetSyncInterval(ctx, 15*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	id := sess.Account.ID
+	sess.Close()
+
+	sess, err := s.Unlock(ctx, id, alice.Password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	if d := sess.SyncInterval(); d != 15*time.Minute {
+		t.Fatalf("après réouverture = %v", d)
+	}
+}

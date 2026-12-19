@@ -104,8 +104,10 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
    Faits : lu/non lu (aussi à l'ouverture), suivi, déplacer, corbeille, suppression définitive
    (`Session.MarkRead`, `SetFlagged`, `Move`, `Trash`, `DeletePermanently`), un message à la fois dans l'UI.
    Tant qu'un message a une action `pending`/`sending`, la lecture ne le recrée, ne le modifie ni ne le supprime.
-3. Le moteur de sync (`internal/sync`, lancé par `Session.StartSync`, une passe toutes les 5 min,
-   1 min après une erreur, ou sur `Session.SyncNow`) :
+3. Le moteur de sync (`internal/sync`, lancé par `Session.StartSync`, une passe toutes les N min,
+   1 min après une erreur, ou sur `Session.SyncNow`) ; N = préférence `sync_interval` du compte
+   (5 par défaut, 1 à 1440, Fichier > « Propriétés du compte… », `Session.SetSyncInterval`,
+   appliquée à l'attente en cours sans lancer de passe) :
    - **fait (écriture)**, au début de chaque passe — détail en tête de `internal/sync/outbox.go` :
      un `MsgActionRequest` par action, dans l'ordre ; connexion impossible → arrêt, l'action reste `pending` ;
      faute passagère (`service.FAILURE`…) → nouvel essai (backoff 1, 2, 4… min), abandon après `MaxAttempts` ;
