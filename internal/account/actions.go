@@ -2,11 +2,15 @@ package account
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/RaoH37/rdesktop/internal/applog"
+	"github.com/RaoH37/rdesktop/internal/carbonio"
 	"github.com/RaoH37/rdesktop/internal/store"
 	appsync "github.com/RaoH37/rdesktop/internal/sync"
 )
@@ -92,4 +96,43 @@ func validFolderColor(c string) bool {
 	}
 	n, err := strconv.Atoi(c)
 	return c == "" || err == nil && n >= 1 && n <= 9
+}
+
+// ErrNeedsServer : l'action demande une connexion au serveur (pas de
+// version hors ligne).
+var ErrNeedsServer = errors.New("connexion au serveur nécessaire")
+
+// MaxFolderName : longueur maximale d'un nom de dossier (limite Carbonio).
+const MaxFolderName = 128
+
+// CreateFolder crée un sous-dossier de parentID. Contrairement aux autres
+// actions, il faut être en ligne : le dossier n'existe localement qu'une
+// fois créé sur le serveur (son ID vient du serveur). Renvoie son ID.
+func (s *Session) CreateFolder(ctx context.Context, parentID, name string) (string, error) {
+	name = strings.TrimSpace(name)
+	switch {
+	case name == "":
+		return "", fmt.Errorf("%w : nom de dossier vide", ErrInvalidInput)
+	case strings.Contains(name, "/"):
+		return "", fmt.Errorf("%w : le nom ne peut pas contenir « / »", ErrInvalidInput)
+	case utf8.RuneCountInString(name) > MaxFolderName:
+		return "", fmt.Errorf("%w : nom de dossier trop long (%d caractères au plus)", ErrInvalidInput, MaxFolderName)
+	}
+	s.mu.Lock()
+	engine := s.engine
+	s.mu.Unlock()
+	if engine == nil {
+		return "", ErrNeedsServer
+	}
+	id, err := engine.CreateFolder(ctx, parentID, name)
+	if err != nil {
+		s.log().Warn("création de dossier échouée", "parent", parentID, applog.Err(err))
+		if errors.Is(err, carbonio.ErrUnreachable) {
+			return "", fmt.Errorf("%w: %w", ErrNeedsServer, err)
+		}
+		return "", err
+	}
+	s.log().Info("dossier créé", "folder", id, "parent", parentID)
+	s.SyncNow() // compteurs et i4ms du nouveau dossier
+	return id, nil
 }

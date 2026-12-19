@@ -10,6 +10,7 @@ import (
 func init() {
 	applog.RegisterKind(ErrWrongPassword, "wrong_password")
 	applog.RegisterKind(ErrPasswordChanged, "password_changed")
+	applog.RegisterKind(ErrNeedsServer, "needs_server")
 	applog.RegisterKind(ErrAlreadyExists, "already_exists")
 	applog.RegisterKind(ErrInvalidInput, "invalid_input")
 	applog.RegisterKind(ErrBodyUnavailable, "body_unavailable")

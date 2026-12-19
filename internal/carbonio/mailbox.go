@@ -29,6 +29,8 @@ const (
 	faultAuthRequired = "service.AUTH_REQUIRED"
 	faultNoSuchMsg    = "mail.NO_SUCH_MSG"
 	faultNoSuchItem   = "mail.NO_SUCH_ITEM"
+	faultExists       = "mail.ALREADY_EXISTS"
+	faultInvalidName  = "mail.INVALID_NAME"
 )
 
 // MaxPageSize : le serveur plafonne limit à 1000 résultats par page.
@@ -211,6 +213,24 @@ func (m *Mailbox) MsgAction(ctx context.Context, op string, ids []string, folder
 	return nil
 }
 
+// CreateFolder crée un dossier de messages name dans parentID et renvoie
+// le dossier créé (ID attribué par le serveur).
+func (m *Mailbox) CreateFolder(ctx context.Context, parentID, name string) (Folder, error) {
+	resp, err := m.zm.WithContext(ctx).CreateFolderRequest(name, zimbraMail.FolderViewMessage, parentID, nil)
+	if err != nil {
+		return Folder{}, mapMailError(ctx, err)
+	}
+	if len(resp.Content.Folder) == 0 || resp.Content.Folder[0].ID == "" {
+		return Folder{}, fmt.Errorf("%w: réponse sans dossier", ErrServer)
+	}
+	f := resp.Content.Folder[0]
+	parent := f.ParentID
+	if parent == "" {
+		parent = parentID
+	}
+	return Folder{ID: f.ID, ParentID: parent, Name: f.Name, View: string(f.View)}, nil
+}
+
 // SetFolderColor change la couleur d'un dossier (FolderActionRequest
 // op=color) : "#RRGGBB" (personnalisée), index "1"…"9" de la palette, ou ""
 // pour aucune couleur.
@@ -285,6 +305,10 @@ func mapMailError(ctx context.Context, err error) error {
 		return fmt.Errorf("%w: %w", ErrAuthExpired, err)
 	case faultNoSuchMsg, faultNoSuchItem:
 		return fmt.Errorf("%w: %w", ErrNotFound, err)
+	case faultExists:
+		return fmt.Errorf("%w: %w", ErrAlreadyExists, err)
+	case faultInvalidName:
+		return fmt.Errorf("%w: %w", ErrInvalidName, err)
 	}
 	return mapError(ctx, err)
 }

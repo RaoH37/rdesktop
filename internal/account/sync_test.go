@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	gosync "sync"
 	"sync/atomic"
@@ -62,6 +63,13 @@ func (f fakeRemote) MsgAction(_ context.Context, op string, ids []string, folder
 		*f.actions = append(*f.actions, op+" "+strings.Join(ids, ","))
 	}
 	return nil
+}
+
+func (f fakeRemote) CreateFolder(_ context.Context, parentID, name string) (carbonio.Folder, error) {
+	if f.actions != nil {
+		*f.actions = append(*f.actions, "create "+parentID+" "+name)
+	}
+	return carbonio.Folder{ID: "900", ParentID: parentID, Name: name, View: "message"}, nil
 }
 
 func (f fakeRemote) SetFolderColor(_ context.Context, id, color string) error {
@@ -358,5 +366,41 @@ func TestDebugMode(t *testing.T) {
 		!strings.Contains(got, "mode debug actif") ||
 		!strings.Contains(got, "mode debug désactivé") || strings.Contains(got, "@") {
 		t.Fatalf("journal = %s", got)
+	}
+}
+
+func TestSessionCreateFolder(t *testing.T) {
+	s, _ := newService(t)
+	var actions []string
+	var gen atomic.Int32
+	s.Remote = func(_ string, _ carbonio.Token, _ *slog.Logger) appsync.Remote {
+		return fakeRemote{gen: int(gen.Load()), server: &gen, actions: &actions}
+	}
+	sess := create(t, s, alice)
+	ctx := context.Background()
+
+	// Sans synchronisation lancée : pas d'accès au serveur.
+	if _, err := sess.CreateFolder(ctx, "2", "Factures"); !errors.Is(err, ErrNeedsServer) {
+		t.Fatalf("sans moteur : %v", err)
+	}
+	statuses := make(chan appsync.Status, 10)
+	sess.StartSync(func(st appsync.Status) { statuses <- st }, nil, nil)
+	waitStatus(t, statuses)
+
+	for _, bad := range []string{"", "   ", "a/b", strings.Repeat("x", MaxFolderName+1)} {
+		if _, err := sess.CreateFolder(ctx, "2", bad); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("%q : %v", bad, err)
+		}
+	}
+	id, err := sess.CreateFolder(ctx, "2", "  Factures  ")
+	if err != nil || id != "900" {
+		t.Fatalf("création : %q %v", id, err)
+	}
+	if !slices.Contains(actions, "create 2 Factures") {
+		t.Fatalf("requêtes = %q", actions)
+	}
+	folders, _ := sess.Folders(ctx)
+	if !slices.ContainsFunc(folders, func(f appsync.Folder) bool { return f.ID == "900" && f.Name == "Factures" }) {
+		t.Fatalf("dossier absent : %+v", folders)
 	}
 }

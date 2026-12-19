@@ -100,15 +100,7 @@ func (m *Mailbox) ReplaceFolders(ctx context.Context, folders []Folder) (removed
 	keep := make(map[string]bool, len(folders))
 	for _, f := range folders {
 		keep[f.ID] = true
-		if _, err := tx.ExecContext(ctx, `
-INSERT INTO folders(id, parent_id, name, color, view, flags, unread, count, server_modseq)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(id) DO UPDATE SET
-	parent_id = excluded.parent_id, name = excluded.name, view = excluded.view,
-	color = CASE WHEN `+folderPendingGuard+` THEN folders.color ELSE excluded.color END,
-	flags = excluded.flags, unread = excluded.unread, count = excluded.count,
-	server_modseq = excluded.server_modseq`,
-			f.ID, f.ParentID, f.Name, f.Color, f.View, f.Flags, f.Unread, f.Count, f.ServerModSeq, f.ID); err != nil {
+		if err := upsertFolder(ctx, tx, f); err != nil {
 			return nil, err
 		}
 	}
@@ -134,6 +126,28 @@ ON CONFLICT(id) DO UPDATE SET
 		}
 	}
 	return removed, tx.Commit()
+}
+
+// UpsertFolder insère ou met à jour un seul dossier (dossier tout juste
+// créé sur le serveur, avant la passe suivante qui le complétera).
+func (m *Mailbox) UpsertFolder(ctx context.Context, f Folder) error {
+	return upsertFolder(ctx, m.sql, f)
+}
+
+// upsertFolder : insère ou met à jour un dossier, sans toucher à
+// synced_modseq ni à synced_at, ni à sa couleur si un changement de couleur
+// attend d'être envoyé.
+func upsertFolder(ctx context.Context, x execer, f Folder) error {
+	_, err := x.ExecContext(ctx, `
+INSERT INTO folders(id, parent_id, name, color, view, flags, unread, count, server_modseq)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+	parent_id = excluded.parent_id, name = excluded.name, view = excluded.view,
+	color = CASE WHEN `+folderPendingGuard+` THEN folders.color ELSE excluded.color END,
+	flags = excluded.flags, unread = excluded.unread, count = excluded.count,
+	server_modseq = excluded.server_modseq`,
+		f.ID, f.ParentID, f.Name, f.Color, f.View, f.Flags, f.Unread, f.Count, f.ServerModSeq, f.ID)
+	return err
 }
 
 // MarkFoldersChecked enregistre at (ms) comme dernière synchronisation des

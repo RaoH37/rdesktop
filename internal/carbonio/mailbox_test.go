@@ -269,3 +269,28 @@ func TestSetFolderColor(t *testing.T) {
 		t.Fatal("couleur incorrecte acceptée")
 	}
 }
+
+func TestCreateFolder(t *testing.T) {
+	ms, srv := newMailServer(t)
+	mb := testMailbox(srv)
+	ctx := context.Background()
+
+	ms.soap["CreateFolderRequest"] = "createfolder.json"
+	f, err := mb.CreateFolder(ctx, "2", "Factures 2026")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.ID != "312" || f.ParentID != "2" || f.Name != "Factures 2026" {
+		t.Fatalf("dossier = %+v", f)
+	}
+	req, _ := ms.last["folder"].(map[string]any)
+	if req["name"] != "Factures 2026" || req["l"] != "2" || req["view"] != "message" {
+		t.Fatalf("requête = %v", ms.last)
+	}
+
+	ms.soap["CreateFolderRequest"] = "fault_already_exists.json"
+	ms.status = 500
+	if _, err := mb.CreateFolder(ctx, "2", "Factures 2026"); !errors.Is(err, ErrAlreadyExists) {
+		t.Fatalf("doublon : %v", err)
+	}
+}

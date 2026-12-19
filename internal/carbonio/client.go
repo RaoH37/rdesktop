@@ -29,6 +29,10 @@ var (
 	ErrNoToken = errors.New("le serveur n'a pas renvoyé de token (2FA activée ? non gérée pour l'instant)")
 	// ErrServer : le serveur a répondu par une faute SOAP (voir FaultCode).
 	ErrServer = errors.New("erreur Carbonio")
+	// ErrAlreadyExists : un élément de ce nom existe déjà (mail.ALREADY_EXISTS).
+	ErrAlreadyExists = errors.New("un dossier de ce nom existe déjà")
+	// ErrInvalidName : nom refusé par le serveur (mail.INVALID_NAME).
+	ErrInvalidName = errors.New("nom refusé par le serveur")
 )
 
 // ServerError est une faute SOAP renvoyée par le serveur.
@@ -58,6 +62,8 @@ func init() {
 	applog.RegisterKind(ErrServer, "server")
 	applog.RegisterKind(ErrAuthExpired, "auth_expired")
 	applog.RegisterKind(ErrNotFound, "not_found")
+	applog.RegisterKind(ErrAlreadyExists, "already_exists")
+	applog.RegisterKind(ErrInvalidName, "invalid_name")
 }
 
 // FaultCode renvoie le code de la faute SOAP contenue dans err, "" s'il n'y

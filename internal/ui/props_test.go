@@ -32,7 +32,7 @@ func TestIntervalOptions(t *testing.T) {
 
 func TestFolderRowSyncing(t *testing.T) {
 	test.NewTempApp(t)
-	r := newFolderRow(nil, nil)
+	r := newFolderRow(nil, nil, nil)
 	r.set("2", "Réception", "", false, true)
 	if !r.activity.Visible() || r.name.Text != "Réception" {
 		t.Fatal("indicateur attendu pendant la synchronisation")
@@ -45,7 +45,7 @@ func TestFolderRowSyncing(t *testing.T) {
 
 func TestFolderRowIcon(t *testing.T) {
 	test.NewTempApp(t)
-	r := newFolderRow(nil, nil)
+	r := newFolderRow(nil, nil, nil)
 	r.set("2", "Réception", "", true, false)
 	if r.icon.Resource.Name() != theme.FolderOpenIcon().Name() {
 		t.Fatalf("déplié : icône %q", r.icon.Resource.Name())

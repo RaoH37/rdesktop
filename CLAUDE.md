@@ -109,6 +109,9 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
    Couleur d'un dossier (`Session.SetFolderColor`, vue du dossier ouverte par double-clic) : même principe
    (`store.QueueFolderColor`, entité `folder`, une seule action en attente par dossier) ; la couleur n'est pas
    copiée dans la file : l'envoi relit `folders.color` (chiffrée) ; tant qu'elle est en attente, la lecture la garde.
+   **Exception, en ligne seulement** : création d'un sous-dossier (clic droit sur un dossier, `Session.CreateFolder`
+   → `Engine.CreateFolder`, `CreateFolderRequest`) ; pas d'ID provisoire hors ligne, le dossier est inséré en base
+   dès la réponse du serveur (`store.UpsertFolder`). Hors ligne : `account.ErrNeedsServer`.
 3. Le moteur de sync (`internal/sync`, lancé par `Session.StartSync`, une passe toutes les N min,
    1 min après une erreur, ou sur `Session.SyncNow`) ; N = préférence `sync_interval` du compte
    (5 par défaut, 1 à 1440, Fichier > « Propriétés du compte… », `Session.SetSyncInterval`,
@@ -181,6 +184,7 @@ Requêtes principales :
 | Connexion | `AuthRequest` → `authToken`, durée de vie | `urn:zimbraAccount` |
 | Infos du compte, identités, signatures | `GetInfoRequest` | `urn:zimbraAccount` |
 | Arborescence des dossiers | `GetFolderRequest` | `urn:zimbraMail` |
+| Création, couleur d'un dossier | `CreateFolderRequest`, `FolderActionRequest` `op=color` | `urn:zimbraMail` |
 | ~~Sync incrémentale~~ | ~~`SyncRequest`~~ **interdit** (option ActiveSync payante) | |
 | Détection des changements | `GetFolderRequest` (`n`, `i4ms`, `i4next` par dossier) | `urn:zimbraMail` |
 | Contenu d'un dossier, recherche | `SearchRequest` `types=message`, `query=inid:"<id>"`, pagination `offset`/`limit`/`more` | `urn:zimbraMail` |

@@ -147,6 +147,12 @@ func background[T any](timeout time.Duration, work func(ctx context.Context) (T,
 // userMessage traduit une erreur en message lisible pour l'utilisateur.
 func userMessage(err error) string {
 	switch {
+	case errors.Is(err, account.ErrNeedsServer):
+		return "Connexion au serveur nécessaire : réessayez une fois en ligne."
+	case errors.Is(err, carbonio.ErrAlreadyExists):
+		return "Un dossier de ce nom existe déjà."
+	case errors.Is(err, carbonio.ErrInvalidName):
+		return "Nom refusé par le serveur."
 	case errors.Is(err, account.ErrWrongPassword):
 		return "Mot de passe incorrect."
 	case errors.Is(err, carbonio.ErrBadCredentials):

@@ -56,6 +56,7 @@ type Remote interface {
 	Content(ctx context.Context, id string) (io.ReadCloser, error)
 	MsgAction(ctx context.Context, op string, ids []string, folderID string) error
 	SetFolderColor(ctx context.Context, id, color string) error
+	CreateFolder(ctx context.Context, parentID, name string) (carbonio.Folder, error)
 }
 
 // Connector fournit un Remote authentifié. renew vaut true quand le token
@@ -448,6 +449,24 @@ func (e *Engine) FetchBody(ctx context.Context, id string) error {
 		return err
 	}
 	return e.download(ctx, store.MessageRef{ID: m.ID, Rev: m.Rev})
+}
+
+// CreateFolder crée un dossier sur le serveur (connexion nécessaire : pas
+// de dossier provisoire hors ligne), puis l'enregistre tout de suite dans la
+// base ; la passe suivante le complète. Peut tourner pendant une passe, comme
+// FetchBody. Renvoie l'ID du dossier.
+func (e *Engine) CreateFolder(ctx context.Context, parentID, name string) (string, error) {
+	var f carbonio.Folder
+	if err := e.do(ctx, func(r Remote) (err error) {
+		f, err = r.CreateFolder(ctx, parentID, name)
+		return err
+	}); err != nil {
+		return "", err
+	}
+	if err := e.Mailbox.UpsertFolder(ctx, sealFolder(e.Vault, f)); err != nil {
+		return "", err
+	}
+	return f.ID, nil
 }
 
 func (e *Engine) pageSize() int {

@@ -195,6 +195,24 @@ func (s *fakeServer) Content(ctx context.Context, id string) (io.ReadCloser, err
 	return io.NopCloser(strings.NewReader("Subject: " + m.Subject + "\r\n\r\ncorps " + id)), nil
 }
 
+func (s *fakeServer) CreateFolder(ctx context.Context, parentID, name string) (carbonio.Folder, error) {
+	if err := s.check("CreateFolder"); err != nil {
+		return carbonio.Folder{}, err
+	}
+	if s.folders[parentID] == nil && parentID != "1" {
+		return carbonio.Folder{}, &carbonio.ServerError{Code: "mail.NO_SUCH_FOLDER"}
+	}
+	for _, f := range s.folders {
+		if f.ParentID == parentID && strings.EqualFold(f.Name, name) {
+			return carbonio.Folder{}, fmt.Errorf("%w: doublon", carbonio.ErrAlreadyExists)
+		}
+	}
+	s.nextID++
+	id := strconv.Itoa(s.nextID)
+	s.addFolder(id, parentID, name)
+	return *s.folders[id], nil
+}
+
 func (s *fakeServer) SetFolderColor(ctx context.Context, id, color string) error {
 	if err := s.check("FolderAction"); err != nil {
 		return err
@@ -703,5 +721,42 @@ func TestFolderColor(t *testing.T) {
 		if bytes.Contains(r.Color, []byte("00AA00")) {
 			t.Fatal("couleur stockée en clair")
 		}
+	}
+}
+
+// Création d'un dossier : sur le serveur d'abord, puis tout de suite en base ;
+// la passe suivante ne change rien de plus.
+func TestCreateFolder(t *testing.T) {
+	f := newFixture(t)
+	f.run(t)
+	ctx := context.Background()
+
+	id, err := f.engine.CreateFolder(ctx, "2", "Factures")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, _ := LoadFolders(ctx, f.engine.Mailbox, f.engine.Vault)
+	found := false
+	for _, x := range fs {
+		if x.ID == id && x.ParentID == "2" && x.Name == "Factures" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("dossier %s absent de la base : %+v", id, fs)
+	}
+	f.run(t)
+	f.assertSame(t)
+
+	if _, err := f.engine.CreateFolder(ctx, "2", "factures"); !errors.Is(err, carbonio.ErrAlreadyExists) {
+		t.Fatalf("doublon : %v", err)
+	}
+	f.srv.unreachable = true
+	if _, err := f.engine.CreateFolder(ctx, "2", "Hors ligne"); !errors.Is(err, carbonio.ErrUnreachable) {
+		t.Fatalf("hors ligne : %v", err)
+	}
+	fs2, _ := LoadFolders(ctx, f.engine.Mailbox, f.engine.Vault)
+	if len(fs2) != len(fs) {
+		t.Fatal("dossier créé localement sans le serveur")
 	}
 }

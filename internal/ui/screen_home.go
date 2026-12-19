@@ -36,6 +36,7 @@ type homeScreen struct {
 	syncing     string            // dossier en cours de synchronisation (indicateur dans l'arbre)
 	reader      fyne.CanvasObject // lecture d'un message (colonne de droite)
 	info        *folderInfo       // vue d'un dossier (double-clic), à la place de reader
+	selectNext  string            // dossier à sélectionner dès qu'il apparaît (tout juste créé)
 	selected    string            // message sélectionné
 	loadGen     int               // ignore les chargements dépassés
 	asking      bool              // dialogue de nouveau mot de passe ouvert
@@ -56,7 +57,7 @@ func (c *controller) buildHome() *homeScreen {
 	h.tree = widget.NewTree(
 		func(id widget.TreeNodeID) []widget.TreeNodeID { return h.folders.children[id] },
 		func(id widget.TreeNodeID) bool { return id == "" || len(h.folders.children[id]) > 0 },
-		func(bool) fyne.CanvasObject { return newFolderRow(h.tapFolder, h.doubleTapFolder) },
+		func(bool) fyne.CanvasObject { return newFolderRow(h.tapFolder, h.doubleTapFolder, h.folderMenu) },
 		func(id widget.TreeNodeID, _ bool, o fyne.CanvasObject) {
 			o.(*folderRow).set(id, h.folders.label(id), h.folders.color(id), h.tree.IsBranchOpen(id), id == h.syncing)
 		},
@@ -150,6 +151,14 @@ func (h *homeScreen) doubleTapFolder(id string) {
 	}
 }
 
+// folderMenu : menu du clic droit sur un dossier.
+func (h *homeScreen) folderMenu(id string, pos fyne.Position) {
+	menu := fyne.NewMenu("",
+		fyne.NewMenuItem("Ajouter un sous-dossier…", func() { h.askSubfolder(id) }),
+	)
+	widget.ShowPopUpMenuAtPosition(menu, h.c.win.Canvas(), pos)
+}
+
 // showReader : colonne de droite sur la lecture des messages.
 func (h *homeScreen) showReader() {
 	if h.reader.Visible() {
@@ -186,13 +195,14 @@ type folderRow struct {
 	id          string
 	onTap       func(id string)
 	onDoubleTap func(id string)
+	onMenu      func(id string, pos fyne.Position) // clic droit
 	icon        *widget.Icon
 	name        *widget.Label
 	activity    *widget.Activity
 }
 
-func newFolderRow(onTap, onDoubleTap func(id string)) *folderRow {
-	r := &folderRow{onTap: onTap, onDoubleTap: onDoubleTap,
+func newFolderRow(onTap, onDoubleTap func(id string), onMenu func(id string, pos fyne.Position)) *folderRow {
+	r := &folderRow{onTap: onTap, onDoubleTap: onDoubleTap, onMenu: onMenu,
 		icon: widget.NewIcon(theme.FolderIcon()), name: widget.NewLabel(""), activity: widget.NewActivity()}
 	r.name.Truncation = fyne.TextTruncateEllipsis
 	r.activity.Hide()
@@ -203,6 +213,12 @@ func newFolderRow(onTap, onDoubleTap func(id string)) *folderRow {
 func (r *folderRow) Tapped(*fyne.PointEvent) {
 	if r.onTap != nil {
 		r.onTap(r.id)
+	}
+}
+
+func (r *folderRow) TappedSecondary(ev *fyne.PointEvent) {
+	if r.onMenu != nil {
+		r.onMenu(r.id, ev.AbsolutePosition)
 	}
 }
 
@@ -279,6 +295,14 @@ func (h *homeScreen) reload() {
 		}
 		h.folders = newFolderTree(folders)
 		h.tree.Refresh()
+		if id := h.selectNext; id != "" {
+			if f, ok := h.folders.byID[id]; ok {
+				h.selectNext = ""
+				h.tree.OpenBranch(f.ParentID)
+				h.tree.ScrollTo(id)
+				h.tree.Select(id)
+			}
+		}
 		if h.info.root.Visible() && !h.info.show(h.info.folderID) {
 			h.showReader() // dossier disparu
 		}
