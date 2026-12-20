@@ -119,6 +119,7 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
    « Supprimer » : à la corbeille, ou définitivement (avec confirmation) si le message y est déjà ou si la préférence
    `direct_delete` du compte est active (Fichier > « Propriétés du compte… », `Session.SetDirectDelete` ; défaut :
    corbeille) ; glisser sur la corbeille la met toujours à la corbeille.
+   Flèches haut/bas : message précédent/suivant (Maj : étend la sélection ; `homeScreen.moveSelection`).
    Touche Suppr (et Retour arrière sous macOS) = bouton « Supprimer » (`controller.typedKey`, par
    `Canvas.SetOnTypedKey` : seulement quand aucun champ n'a le focus et qu'aucune popin n'est ouverte).
    Sélection multiple (Ctrl/Cmd+clic, Maj+clic) tenue par `msgSelection` (`internal/ui/selection.go`),

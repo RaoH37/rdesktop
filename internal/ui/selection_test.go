@@ -43,3 +43,36 @@ func TestMsgSelection(t *testing.T) {
 	s.click(order, "b", false, true)
 	check("Maj+clic sans ancre", []string{"b"}, "b")
 }
+
+func TestMsgSelectionStep(t *testing.T) {
+	order := []string{"a", "b", "c"}
+	var s msgSelection
+	if got := s.step(nil, 1); got != "" {
+		t.Fatalf("liste vide : %q", got)
+	}
+	if got := s.step(order, -1); got != "a" {
+		t.Fatalf("sans courant : %q", got)
+	}
+	s.only("b")
+	if s.step(order, 1) != "c" || s.step(order, -1) != "a" {
+		t.Fatal("suivant / précédent")
+	}
+	s.only("c")
+	if s.step(order, 1) != "c" {
+		t.Fatal("dernier : on reste")
+	}
+	s.only("a")
+	if s.step(order, -1) != "a" {
+		t.Fatal("premier : on reste")
+	}
+	// Maj+flèche : la plage part de l'ancre et suit le courant.
+	s.click(order, s.step(order, 1), false, true)
+	s.click(order, s.step(order, 1), false, true)
+	if got := s.list(order); !slices.Equal(got, order) || s.current != "c" {
+		t.Fatalf("Maj+bas ×2 : %v, courant %q", got, s.current)
+	}
+	s.click(order, s.step(order, -1), false, true)
+	if got := s.list(order); !slices.Equal(got, []string{"a", "b"}) {
+		t.Fatalf("Maj+haut : %v", got)
+	}
+}

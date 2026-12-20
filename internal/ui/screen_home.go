@@ -541,6 +541,18 @@ func (h *homeScreen) clickMessage(id string, toggle, extend bool) {
 	h.selectionChanged()
 }
 
+// moveSelection : flèche haut (delta -1) ou bas (+1) ; avec Maj, étend la
+// sélection depuis l'ancre (comme Maj+clic). La ligne reste visible.
+func (h *homeScreen) moveSelection(delta int, extend bool) {
+	order := h.order()
+	id := h.sel.step(order, delta)
+	if id == "" || (id == h.sel.current && h.sel.len() == 1 && !extend) {
+		return
+	}
+	h.clickMessage(id, false, extend)
+	h.list.ScrollTo(h.indexOf(id))
+}
+
 // selectionChanged met à jour la liste, la barre d'actions et le lecteur :
 // un message sélectionné s'ouvre (et passe en lu), plusieurs s'annoncent
 // seulement, les actions s'appliquent alors à tous.

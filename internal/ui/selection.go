@@ -100,3 +100,17 @@ func (s *msgSelection) first(order []string) string {
 	}
 	return ""
 }
+
+// step : flèche haut (delta -1) ou bas (+1). Renvoie le message suivant ou
+// précédent du message courant dans order ("" si la liste est vide), sans
+// sortir de la liste ; sans message courant, le premier de la liste.
+func (s *msgSelection) step(order []string, delta int) string {
+	if len(order) == 0 {
+		return ""
+	}
+	i := slices.Index(order, s.current)
+	if i < 0 {
+		return order[0]
+	}
+	return order[max(0, min(len(order)-1, i+delta))]
+}

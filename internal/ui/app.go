@@ -18,6 +18,7 @@ import (
 	"fyne.io/fyne/v2/app"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
@@ -143,16 +144,28 @@ func (c *controller) showScreen(content fyne.CanvasObject, home *homeScreen) {
 
 // typedKey : touches tapées quand aucun champ n'a le focus (un clic sur une
 // ligne de la liste des messages, qui n'est pas focalisable, retire le focus).
-// Suppr met les messages sélectionnés à la corbeille, comme le bouton
-// « Supprimer » ; rien tant qu'une fenêtre de dialogue ou une popin est
+// Suppr supprime les messages sélectionnés, comme le bouton « Supprimer » ;
+// flèches haut et bas : message précédent ou suivant de la liste (Maj :
+// étend la sélection). Rien tant qu'une fenêtre de dialogue ou une popin est
 // ouverte, ni hors de l'écran principal.
 func (c *controller) typedKey(ev *fyne.KeyEvent) {
 	h := c.home
 	if h == nil || c.win.Canvas().Overlays().Top() != nil {
 		return
 	}
-	if isDeleteKey(ev.Name, runtime.GOOS) {
+	switch {
+	case isDeleteKey(ev.Name, runtime.GOOS):
 		h.actions.delete()
+	case ev.Name == fyne.KeyUp, ev.Name == fyne.KeyDown:
+		delta := 1
+		if ev.Name == fyne.KeyUp {
+			delta = -1
+		}
+		var mods fyne.KeyModifier
+		if d, ok := fyne.CurrentApp().Driver().(desktop.Driver); ok {
+			mods = d.CurrentKeyModifiers()
+		}
+		h.moveSelection(delta, mods&fyne.KeyModifierShift != 0)
 	}
 }
 
