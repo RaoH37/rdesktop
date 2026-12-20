@@ -39,6 +39,15 @@ type fakeServer struct {
 	unreachable bool
 	actionErr   map[string]error // MsgAction : erreur forcée par message
 	actions     []string         // MsgAction reçues : "op id [dossier]"
+	sendErr     error            // SendMessage : erreur forcée
+	sent        []sentMessage    // messages envoyés
+	suids       []string         // SendMessage : suid de chaque essai
+}
+
+// sentMessage : message reçu par SendMessage, pièces jointes lues.
+type sentMessage struct {
+	msg   carbonio.OutMessage
+	files map[string]string // nom → contenu
 }
 
 func newFakeServer() *fakeServer {
@@ -323,6 +332,38 @@ func (s *fakeServer) SetFolderColor(ctx context.Context, id, color string) error
 		f.Color, _ = strconv.Atoi(color)
 	}
 	return nil // couleur : métadonnée du dossier, i4ms ne change pas
+}
+
+func (s *fakeServer) SendMessage(ctx context.Context, msg carbonio.OutMessage) error {
+	if err := s.check("SendMessage"); err != nil {
+		return err
+	}
+	s.suids = append(s.suids, msg.SendUID)
+	sm := sentMessage{msg: msg, files: map[string]string{}}
+	for _, f := range msg.Files {
+		r, err := f.Open()
+		if err != nil {
+			return err
+		}
+		b, err := io.ReadAll(r)
+		r.Close()
+		if err != nil {
+			return err
+		}
+		if int64(len(b)) != f.Size {
+			return fmt.Errorf("taille %d, annoncée %d", len(b), f.Size)
+		}
+		sm.files[f.Name] = string(b)
+	}
+	if s.sendErr != nil {
+		return s.sendErr
+	}
+	s.sent = append(s.sent, sm)
+	s.add("5", 0, msg.Subject) // copie dans « Envoyés »
+	if m := s.messages[msg.OrigID]; m != nil && msg.ReplyType != "" {
+		s.setFlags(m.ID, m.Flags+msg.ReplyType)
+	}
+	return nil
 }
 
 func (s *fakeServer) MsgAction(ctx context.Context, op string, ids []string, folderID string) error {

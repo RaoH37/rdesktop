@@ -57,6 +57,8 @@ type homeScreen struct {
 	sel         msgSelection          // messages sélectionnés (clic, Ctrl+clic, Maj+clic)
 	loadGen     int                   // ignore les chargements dépassés
 	asking      bool                  // dialogue de nouveau mot de passe ouvert
+	outbox      *widget.Button        // état de la boîte d'envoi (masqué si vide)
+	keptFailed  map[int64]bool        // messages refusés gardés pour plus tard (pas rouverts)
 	// keepIndex ≥ 0 : après une action, position à resélectionner si le
 	// message a quitté la liste (déplacé, supprimé).
 	keepIndex int
@@ -65,7 +67,7 @@ type homeScreen struct {
 func (c *controller) showHome() { c.buildHome() }
 
 func (c *controller) buildHome() *homeScreen {
-	h := &homeScreen{c: c, sess: c.sess, folders: newFolderTree(nil), keepIndex: -1}
+	h := &homeScreen{c: c, sess: c.sess, folders: newFolderTree(nil), keepIndex: -1, keptFailed: map[int64]bool{}}
 	h.ov = newOverlay() // couche du glisser-déposer et des infobulles
 
 	// Synchroniser, Propriétés, Diagnostic… et Changer de compte : menu
@@ -130,7 +132,9 @@ func (c *controller) buildHome() *homeScreen {
 	sections := container.NewVSplit(h.newSearchSection(), h.newTagSection())
 	tree := container.NewVSplit(h.tree, sections)
 	tree.Offset = 0.6
-	folders := container.NewBorder(container.NewVBox(account, widget.NewSeparator()), nil, nil, nil, tree)
+	h.outbox = h.newOutboxButton()
+	folders := container.NewBorder(container.NewVBox(h.newComposeButton(), h.outbox, account, widget.NewSeparator()),
+		nil, nil, nil, tree)
 	split := container.NewHSplit(folders, right)
 	split.Offset = 0.18
 
@@ -140,6 +144,7 @@ func (c *controller) buildHome() *homeScreen {
 	h.showDebugBanner()
 
 	h.reload()
+	h.checkOutbox()
 	sess := h.sess
 	sess.StartSync(
 		func(st appsync.Status) {
@@ -351,6 +356,9 @@ func (h *homeScreen) syncNow() {
 func (h *homeScreen) showStatus(st appsync.Status) {
 	if n := st.Result.Rejected; n > 0 && !st.Running {
 		dialog.ShowInformation("Modifications refusées", rejectedText(n), h.c.win)
+	}
+	if !st.Running {
+		h.checkOutbox() // messages envoyés, ou refusés (rouverts)
 	}
 	if (errors.Is(st.Err, account.ErrPasswordChanged) || errors.Is(st.Err, account.ErrNeedPassword)) && !h.asking {
 		h.asking = true

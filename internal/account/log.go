@@ -15,6 +15,8 @@ func init() {
 	applog.RegisterKind(ErrAlreadyExists, "already_exists")
 	applog.RegisterKind(ErrInvalidInput, "invalid_input")
 	applog.RegisterKind(ErrBodyUnavailable, "body_unavailable")
+	applog.RegisterKind(ErrNoRecipient, "no_recipient")
+	applog.RegisterKind(ErrBadAddress, "bad_address")
 	applog.RegisterKind(ErrNotRemembered, "not_remembered")
 	applog.RegisterKind(ErrNeedPassword, "need_password")
 	applog.RegisterKind(keystore.ErrUnavailable, "keystore_unavailable")

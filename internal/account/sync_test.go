@@ -25,6 +25,36 @@ type fakeRemote struct {
 	gen     int
 	server  *atomic.Int32
 	actions *[]string // MsgAction reçues, si non nil
+	sent    *[]sentMessage
+	sendErr *atomic.Value // error forcée pour SendMessage, si non nil
+}
+
+// sentMessage : message reçu par SendMessage, pièces jointes lues.
+type sentMessage struct {
+	msg   carbonio.OutMessage
+	files map[string]string
+}
+
+func (f fakeRemote) SendMessage(_ context.Context, msg carbonio.OutMessage) error {
+	if f.sendErr != nil {
+		if err, ok := f.sendErr.Load().(error); ok {
+			return err
+		}
+	}
+	sm := sentMessage{msg: msg, files: map[string]string{}}
+	for _, file := range msg.Files {
+		r, err := file.Open()
+		if err != nil {
+			return err
+		}
+		b, _ := io.ReadAll(r)
+		r.Close()
+		sm.files[file.Name] = string(b)
+	}
+	if f.sent != nil {
+		*f.sent = append(*f.sent, sm)
+	}
+	return nil
 }
 
 func (f fakeRemote) Folders(context.Context) ([]carbonio.Folder, error) {

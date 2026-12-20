@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/RaoH37/rdesktop/internal/account"
+	"github.com/RaoH37/rdesktop/internal/message"
 	"github.com/RaoH37/rdesktop/internal/store"
 	appsync "github.com/RaoH37/rdesktop/internal/sync"
 )
@@ -24,22 +26,40 @@ type messageActions struct {
 	bar fyne.CanvasObject
 
 	read, flag, del, source *widget.Button
+	// Réponse, réponse à tous, transfert : icônes avec infobulle (barre étroite).
+	reply, replyAll, forward *TooltipButton
 }
 
 func newMessageActions(h *homeScreen) *messageActions {
 	a := &messageActions{h: h}
+	a.reply = newTooltipButton("", "Répondre", h.ov, func() { a.compose(replyOne) })
+	a.reply.Icon = theme.MailReplyIcon()
+	a.replyAll = newTooltipButton("", "Répondre à tous", h.ov, func() { a.compose(replyAll) })
+	a.replyAll.Icon = theme.MailReplyAllIcon()
+	a.forward = newTooltipButton("", "Transférer", h.ov, func() { a.compose(forward) })
+	a.forward.Icon = theme.MailForwardIcon()
 	a.read = widget.NewButtonWithIcon("", theme.MailComposeIcon(), a.toggleRead)
 	a.flag = widget.NewButtonWithIcon("", theme.ConfirmIcon(), a.toggleFlag)
 	a.del = widget.NewButtonWithIcon("Supprimer", theme.DeleteIcon(), a.delete)
 	a.source = widget.NewButtonWithIcon("Source", theme.FileTextIcon(), a.h.showSource)
-	a.bar = container.NewHBox(a.read, a.flag, a.del, a.source)
+	// Les boutons passent à la ligne quand la colonne est étroite (la largeur
+	// minimale de la fenêtre ne dépend pas de la barre).
+	flow := &flowLayout{}
+	a.bar = container.New(flow, a.reply, a.replyAll, a.forward, a.read, a.flag, a.del, a.source)
+	flow.onHeight = func() {
+		fyne.Do(func() {
+			if h.reader != nil {
+				h.reader.Refresh()
+			}
+		})
+	}
 	a.update(nil)
 	return a
 }
 
 // update adapte les boutons au message sélectionné (nil : aucun).
 func (a *messageActions) update(m *appsync.Header) {
-	buttons := []*widget.Button{a.read, a.flag, a.del, a.source}
+	buttons := []*widget.Button{a.read, a.flag, a.del, a.source, &a.reply.Button, &a.replyAll.Button, &a.forward.Button}
 	if m == nil {
 		a.read.SetText("Marquer non lu")
 		a.flag.SetText("Suivre")
@@ -51,8 +71,10 @@ func (a *messageActions) update(m *appsync.Header) {
 	for _, b := range buttons {
 		b.Enable()
 	}
-	if a.h.sel.len() > 1 { // la source ne s'affiche que pour un message
-		a.source.Disable()
+	if a.h.sel.len() > 1 { // source, réponse et transfert : un seul message
+		for _, b := range []*widget.Button{a.source, &a.reply.Button, &a.replyAll.Button, &a.forward.Button} {
+			b.Disable()
+		}
 	}
 	if m.Unread() {
 		a.read.SetText("Marquer lu")
@@ -188,4 +210,48 @@ func (h *homeScreen) runOn(ms []appsync.Header, action func(context.Context, *ac
 			}
 			h.reload()
 		})
+}
+
+// Sortes de rédaction depuis un message reçu.
+type composeKind int
+
+const (
+	replyOne composeKind = iota
+	replyAll
+	forward
+)
+
+// compose ouvre la fenêtre de rédaction d'une réponse ou d'un transfert du
+// message sélectionné (un seul). Le contenu est lu sur le disque, ou
+// téléchargé ; hors ligne sans contenu, une réponse part des en-têtes (sans
+// citation) et un transfert est impossible.
+func (a *messageActions) compose(kind composeKind) {
+	m := a.h.current()
+	if m == nil || a.h.sel.len() != 1 {
+		return
+	}
+	h, sess, hdr := a.h, a.h.sess, *m
+	background(time.Minute, func(ctx context.Context) (*message.Message, error) {
+		msg, err := sess.OpenMessage(ctx, hdr.ID)
+		if err != nil && kind != forward && errors.Is(err, account.ErrBodyUnavailable) {
+			return account.HeaderMessage(hdr), nil
+		}
+		return msg, err
+	}, func(msg *message.Message, err error) {
+		if h.c.sess != sess {
+			return
+		}
+		if err != nil {
+			dialog.ShowInformation("Erreur", userMessage(err), h.c.win)
+			return
+		}
+		var c account.Compose
+		switch kind {
+		case forward:
+			c = account.ForwardCompose(msg, hdr.ID)
+		default:
+			c = account.ReplyCompose(msg, hdr.ID, kind == replyAll, sess.Account.Email)
+		}
+		h.c.openComposer(sess, c, "")
+	})
 }

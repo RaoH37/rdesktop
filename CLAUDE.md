@@ -73,10 +73,12 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
                                    préférences d'interface en clair (ui_theme, ui_font, ui_text_size)
   rdesktop.log, rdesktop.log.1     journal (5 Mio puis génération suivante) ; crash.log : piles des plantages
   accounts/<id>/account.db         base du compte, fichier chiffré (préférences, sync_queue, dossiers, messages,
-                                   index plein texte, tags, recherches, secrets : token Carbonio si mémorisé)
+                                   index plein texte, tags, recherches, secrets : token Carbonio si mémorisé,
+                                   outgoing : boîte d'envoi)
   keystore/*.dpapi                 Windows seulement : clés d'appareil protégées par DPAPI
   accounts/<id>/soap-debug.log     trace SOAP, seulement en mode debug du compte (données personnelles en clair)
-  accounts/<id>/mail/              .eml chiffrés (ou <dossier choisi par l'utilisateur>/<id>)
+  accounts/<id>/mail/              .eml chiffrés (ou <dossier choisi par l'utilisateur>/<id>) ;
+                                   mail/outbox/*.att : pièces jointes des messages à envoyer, chiffrées
 ```
 
 - Au lancement : aucun compte → formulaire de création, sinon sélection du compte et saisie du mot de passe ;
@@ -171,6 +173,23 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
    tous les dossiers hors corbeille et spam par défaut. Recherches enregistrées : table `saved_searches`
    (critères en JSON), `Session.SaveSearch`/`DeleteSearch`, jamais en file
    d'envoi. La popin est gardée entre deux ouvertures (Fermer ne vide pas le formulaire) ; Entrée dans un champ : Rechercher.
+   **Rédaction et envoi** (bouton « Nouveau message » en haut de la colonne des dossiers ; Répondre, Répondre à tous,
+   Transférer : icônes de la barre d'actions, un seul message sélectionné) : fenêtre à part (`screen_compose.go`,
+   `controller.openComposer`, fermées avec la session) ; De (adresse du compte, pas encore les identités), À, Cc,
+   Cci (`account.ParseAddresses`/`FormatAddresses`), Objet, texte brut (pas de HTML), pièces jointes (« Joindre un
+   fichier… » ou fichiers glissés sur la fenêtre). Ctrl+Entrée (Cmd sous macOS) envoie (`composeEntry` : le champ
+   qui a le focus reçoit les raccourcis avant la fenêtre). Fermer avec du contenu : confirmation (pas encore de
+   brouillons). Réponse (`account.ReplyCompose`) : Reply-To sinon expéditeur, « à tous » ajoute À et Cc en copie
+   sauf l'adresse du compte, texte cité « > » ; transfert (`ForwardCompose`) : en-têtes et texte dans le corps,
+   pièces jointes reprises (sauf images intégrées) ; contenu absent hors ligne : réponse sans citation
+   (`HeaderMessage`), transfert impossible.
+   Offline-first : `Session.Send` copie les pièces jointes (chiffrées, `sync.SaveOutFile`, aad `out:<fichier>`)
+   et met le message dans la table `outgoing` (JSON de `sync.Draft`) + une action `sync_queue` (entité
+   `outgoing`, op `send`), puis `SyncNow`. Sous le bouton, état de la boîte d'envoi (en attente, non envoyés).
+   Refus définitif (adresse refusée, trop gros…) : le message reste dans la boîte d'envoi en erreur
+   (`Result.Unsent`) et sa fenêtre se rouvre avec la raison ; « Envoyer » le remplace (`Compose.Replace`),
+   « Abandonner » le supprime (`Session.DiscardOutgoing`), « Garder pour plus tard » le laisse (rouvert au
+   lancement suivant ou par un clic sur l'état de la boîte d'envoi).
 3. Le moteur de sync (`internal/sync`, lancé par `Session.StartSync`, une passe toutes les N min,
    1 min après une erreur, ou sur `Session.SyncNow`) ; N = préférence `sync_interval` du compte
    (5 par défaut, 1 à 1440, Fichier > « Propriétés du compte… », `Session.SetSyncInterval`,
@@ -197,7 +216,13 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
      - `.eml` des `body_days` derniers jours : REST en flux → fichier temporaire chiffré → renommage ;
      - token refusé (`carbonio.ErrAuthExpired`) : reconnexion avec le mot de passe en mémoire, un seul nouvel essai ;
        mot de passe refusé : plus aucune tentative avant `UpdatePassword` (ne pas bloquer le compte).
-   - **à faire** : envoi de mails et brouillons (`SendMsgRequest`, `SaveDraftRequest`, pièces jointes par `UploadFile`) ;
+   - **fait (envoi)** : un message de la boîte d'envoi = upload REST de chaque pièce jointe (`UploadFile`, taille
+     annoncée), puis `SendMsgRequest` (`origid`/`rt` pour réponse et transfert), puis effacement local
+     (`internal/sync/outgoing.go`). Sans doublon : identifiant d'envoi aléatoire (`suid`, `Draft.SendUID`) tiré à
+     la mise en boîte d'envoi, le même à chaque essai ; le serveur ignore un envoi déjà fait (réponse perdue).
+     Il ne retient que les 5 derniers `suid` de la boîte, en mémoire. Essai reçu pendant le premier envoi :
+     `mail.SENDING_MESSAGE_IN_PENDING_STATE_TRY_AGAIN`, faute passagère ;
+   - **à faire** : brouillons (`SaveDraftRequest`), HTML, identités et signatures (`GetInfoRequest`) ;
      temps réel par session SOAP + `NoOpRequest` `wait`,
      la passe ci-dessus restant le rattrapage ; dossiers partagés (points de montage).
    - `Engine.FetchBody` (téléchargement à la demande) peut tourner pendant une passe : l'accès au
@@ -218,10 +243,10 @@ dont l'utilisateur est l'auteur :
 pas de fork, pas de `replace` permanent) : **le signaler à l'utilisateur** avec la requête, les champs
 et la raison. Il fait la modification dans gosoap.
 Pour tester une modification locale de gosoap : un `go.work` non versionné qui pointe vers `../gosoap`.
-**État actuel** : `go.mod` demande gosoap v2.5.1 (publiée) ; le projet compile sans `go.work`
+**État actuel** : `go.mod` demande gosoap v2.7.0 (publiée) ; le projet compile sans `go.work`
 (à vérifier avec `GOWORK=off go build ./...` avant un commit qui touche aux appels gosoap).
 
-Fourni par gosoap v2.4.0 à v2.5.1 (à la demande de rdesktop) :
+Fourni par gosoap v2.4.0 à v2.7.0 (à la demande de rdesktop) :
 - `FolderResponse` : `Count` (`n`), `ImapModSeq` (`i4ms`, sans accès IMAP requis), `ImapUIDNext`, `ModifiedSequence`, `Revision` ;
 - `SearchRequest` : `ResultModeModseq` (remplit `MessageInfo.ModifiedSequence` et `Tags`), `ModifiedSinceQuery(n)` → `modseq:>n`, `limit` plafonné à 1000 par le serveur ;
 - REST en flux : `GetMessageContent(id)` (.eml), `GetAttachment(id, part)`, `UploadFile(name, type, r)` ;
@@ -230,6 +255,8 @@ Fourni par gosoap v2.4.0 à v2.5.1 (à la demande de rdesktop) :
 - `TagActionRequest` (`NewTagActionSelector`, `WithName`, `WithColor`, `WithRGB`), depuis v2.5.0 ;
 - `SearchRequest` : `Fetch` (`FetchAll`…), `MaxInlinedLength` ; `MessageInfo.Headers` (`_attrs`) et `HeaderValues`
   pour les en-têtes demandés (renvoyés seulement avec `Fetch`), depuis v2.5.1.
+- `SendMsgRequestContent.SendUID` (`suid` : envoi sans doublon), depuis v2.7.0 ; v2.6.0 : proxy HTTP (`SetProxy`,
+  non utilisé : variables d'environnement `HTTPS_PROXY`… par défaut).
 
 Reste à faire dans gosoap : 2FA dans `AuthRequest` (reporté).
 
@@ -371,7 +398,10 @@ et la placer dans `testdata/`.
   est dans la zone de l'arbre avant de chercher la ligne.
 - Tests avec `fyne.io/fyne/v2/test` : `test.Drag` ne remplit pas `DragEvent.AbsolutePosition`, et le pilote de
   test exécute `fyne.Do` tout de suite dans la goroutine appelante (deux tâches `background` touchent alors
-  l'UI en parallèle, ce qui n'arrive pas dans l'appli).
+  l'UI en parallèle, ce qui n'arrive pas dans l'appli). Pour attendre la fin d'une tâche `background` sans
+  course (`go test -race`), ne pas interroger l'UI en boucle : crochet appelé à la fin (`composer.afterTry`).
+- Barre d'actions du lecteur en `flowLayout` : elle passe à la ligne quand la colonne est étroite, au lieu
+  d'imposer sa largeur minimale à la fenêtre.
 - Ne pas utiliser `widget.PopUp` pour un élément de survol : il capte la souris.
   Utiliser la couche `overlay` (`internal/ui/overlay.go`).
 - Les listes longues (messages) utilisent `widget.List` (virtualisé), jamais un `VBox` de milliers d'éléments.

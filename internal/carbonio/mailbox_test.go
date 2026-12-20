@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -24,6 +25,15 @@ type mailServer struct {
 	last    map[string]any    // contenu de la dernière requête SOAP
 	cookie  string            // cookie reçu par le dernier appel REST
 	restURL string            // dernière URL REST
+	uploads []upload          // fichiers reçus par /service/upload
+	tooBig  bool              // /service/upload répond 413
+}
+
+// upload : fichier reçu par le serveur d'upload.
+type upload struct {
+	contentType string
+	length      int64 // Content-Length (-1 : envoi par morceaux)
+	body        string
 }
 
 func newMailServer(t *testing.T) (*mailServer, *httptest.Server) {
@@ -47,6 +57,16 @@ func (ms *mailServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
+		return
+	}
+	if r.URL.Path == "/service/upload" {
+		body, _ := io.ReadAll(r.Body)
+		if ms.tooBig {
+			io.WriteString(w, "413,'null'")
+			return
+		}
+		ms.uploads = append(ms.uploads, upload{r.Header.Get("Content-Type"), r.ContentLength, string(body)})
+		fmt.Fprintf(w, `200,'null',[{"aid":"aid-%d"}]`, len(ms.uploads))
 		return
 	}
 	raw, _ := io.ReadAll(r.Body)
@@ -407,5 +427,64 @@ func TestTagActions(t *testing.T) {
 	ms.status = 500
 	if err := mb.DeleteTag(ctx, "99"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("tag absent : %v", err)
+	}
+}
+
+func TestSendMessage(t *testing.T) {
+	ms, srv := newMailServer(t)
+	mb := testMailbox(srv)
+	ctx := context.Background()
+	ms.soap["SendMsgRequest"] = "sendmsg.json"
+
+	file := func(name, content string) OutFile {
+		return OutFile{Name: name, ContentType: "text/plain", Size: int64(len(content)),
+			Open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(content)), nil }}
+	}
+	err := mb.SendMessage(ctx, OutMessage{
+		To:      []Address{{Name: "Alice", Email: "alice@example.test"}},
+		Cc:      []Address{{Email: "bob@example.test"}},
+		Bcc:     []Address{{Email: "carol@example.test"}},
+		Subject: "Re: bonjour", Text: "texte",
+		OrigID: "512", ReplyType: ReplyTypeReply, SendUID: "u-1",
+		Files: []OutFile{file("a.txt", "contenu a"), file("b.txt", "bb")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ms.uploads) != 2 || ms.uploads[0].body != "contenu a" || ms.uploads[0].length != 9 ||
+		!strings.Contains(ms.uploads[0].contentType, `name=a.txt`) {
+		t.Fatalf("uploads = %+v", ms.uploads)
+	}
+	m, _ := ms.last["m"].(map[string]any)
+	if m["origid"] != "512" || m["rt"] != "r" {
+		t.Fatalf("message = %v", m)
+	}
+	if ms.last["suid"] != "u-1" {
+		t.Fatalf("suid = %v", ms.last["suid"])
+	}
+	if att, _ := m["attach"].(map[string]any); att["aid"] != "aid-1,aid-2" {
+		t.Fatalf("pièces jointes = %v", m["attach"])
+	}
+	emails, _ := m["e"].([]any)
+	var got []string
+	for _, e := range emails {
+		e := e.(map[string]any)
+		got = append(got, e["t"].(string)+":"+e["a"].(string))
+	}
+	if want := []string{"t:alice@example.test", "c:bob@example.test", "b:carol@example.test"}; !slices.Equal(got, want) {
+		t.Fatalf("adresses = %v", got)
+	}
+
+	ms.tooBig = true
+	err = mb.SendMessage(ctx, OutMessage{To: []Address{{Email: "alice@example.test"}}, Files: []OutFile{file("a", "x")}})
+	if FaultCode(err) != FaultTooLarge {
+		t.Fatalf("trop gros : %v", err)
+	}
+
+	ms.soap["SendMsgRequest"] = "fault_send_address.json"
+	ms.status = 500
+	err = mb.SendMessage(ctx, OutMessage{To: []Address{{Email: "nobody@example.test"}}})
+	if !errors.Is(err, ErrServer) || FaultCode(err) != "mail.SEND_ABORTED_ADDRESS_FAILURE" {
+		t.Fatalf("adresse refusée : %v", err)
 	}
 }

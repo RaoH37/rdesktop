@@ -245,7 +245,8 @@ func moveFolderCounts(ctx context.Context, x execer, from, to string, unread boo
 func (m *Mailbox) PendingActions(ctx context.Context, limit int) ([]Action, error) {
 	rows, err := m.sql.QueryContext(ctx, `
 SELECT id, entity, entity_id, payload, attempts, next_at FROM sync_queue
-WHERE entity IN (?, ?, ?) AND status = ? ORDER BY id LIMIT ?`, EntityMessage, EntityFolder, EntityTag, StatusPending, limit)
+WHERE entity IN (?, ?, ?, ?) AND status = ? ORDER BY id LIMIT ?`,
+		EntityMessage, EntityFolder, EntityTag, EntityOutgoing, StatusPending, limit)
 	if err != nil {
 		return nil, err
 	}

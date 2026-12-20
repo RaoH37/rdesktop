@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -43,6 +44,8 @@ type controller struct {
 	// s'il est mémorisé sur cet ordinateur (showStart).
 	launching bool
 	uiGen     int // dernier réglage d'interface demandé (applyUISettings)
+	// composers : fenêtres de rédaction ouvertes (fermées avec la session).
+	composers []*composer
 }
 
 // Run affiche l'application et bloque jusqu'à la fermeture de la fenêtre.
@@ -166,6 +169,10 @@ func (c *controller) switchAccount() {
 }
 
 func (c *controller) closeSession() {
+	for _, k := range slices.Clone(c.composers) {
+		k.closeNow()
+	}
+	c.composers = nil
 	if c.sess != nil {
 		c.sess.Close()
 		c.sess = nil

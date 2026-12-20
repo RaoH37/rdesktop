@@ -188,6 +188,22 @@ CREATE TABLE secrets (
 	value TEXT NOT NULL
 );`,
 	},
+	{
+		version: 3,
+		name:    "outgoing",
+		sql: `
+-- Messages rédigés en attente d'envoi (boîte d'envoi) : destinataires, objet,
+-- texte et pièces jointes (fichiers chiffrés du dossier outbox) en JSON
+-- (sync.Draft). L'envoi passe par sync_queue (entité 'outgoing', entity_id =
+-- num) ; la ligne est supprimée une fois le message envoyé.
+-- AUTOINCREMENT : un numéro n'est jamais réutilisé (une action restée en
+-- file ne peut pas viser un autre message).
+CREATE TABLE outgoing (
+	num     INTEGER PRIMARY KEY AUTOINCREMENT,
+	draft   TEXT NOT NULL,
+	created INTEGER NOT NULL
+);`,
+	},
 }
 
 // migrate applique dans l'ordre les migrations pas encore enregistrées dans

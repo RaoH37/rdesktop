@@ -64,6 +64,7 @@ type Remote interface {
 	RenameTag(ctx context.Context, id, name string) error
 	SetTagColor(ctx context.Context, id, color string) error
 	DeleteTag(ctx context.Context, id string) error
+	SendMessage(ctx context.Context, msg carbonio.OutMessage) error
 }
 
 // Connector fournit un Remote authentifié. renew vaut true quand le token
@@ -106,6 +107,7 @@ const DefaultNotifyEvery = time.Second
 type Result struct {
 	Sent       int // actions locales envoyées au serveur
 	Rejected   int // actions refusées par le serveur, annulées localement
+	Unsent     int // messages refusés par le serveur, gardés dans la boîte d'envoi
 	Pending    int // actions qui restent à envoyer à la fin de la passe
 	Updated    int // en-têtes ajoutés ou modifiés
 	Deleted    int // messages supprimés localement

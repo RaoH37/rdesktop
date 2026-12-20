@@ -13,7 +13,8 @@ import (
 // Envoi des actions locales (sync_queue) au serveur, au début de chaque
 // passe : la lecture qui suit voit donc l'état du serveur déjà à jour.
 //
-// Une action par élément et par appel (MsgActionRequest pour un message,
+// Une action par élément et par appel (SendMsgRequest pour un message rédigé,
+// voir outgoing.go ; MsgActionRequest pour un message,
 // FolderActionRequest pour la couleur d'un dossier, TagActionRequest pour le
 // nom, la couleur ou la suppression d'un tag ; nom et couleur sont lus dans
 // la base au moment de l'envoi), dans l'ordre où l'utilisateur les a faites :
@@ -42,6 +43,8 @@ var transientFaults = map[string]bool{
 	"service.TEMPORARILY_UNAVAILABLE": true,
 	"service.RESOURCE_UNREACHABLE":    true,
 	"mail.TRY_AGAIN":                  true,
+	// Nouvel essai d'un envoi (même suid) reçu pendant le premier.
+	"mail.SENDING_MESSAGE_IN_PENDING_STATE_TRY_AGAIN": true,
 }
 
 func (e *Engine) flushQueue(ctx context.Context, res *Result) error {
@@ -89,7 +92,11 @@ func (e *Engine) flushQueue(ctx context.Context, res *Result) error {
 			e.log().Warn("action refusée, annulée localement", "op", a.Op, itemKey(a), a.ItemID,
 				"fault", cause, "attempts", a.Attempts+1)
 			err = e.Mailbox.FailAction(ctx, a.ID, cause, a.From, a.FolderID)
-			res.Rejected++
+			if a.Entity == store.EntityOutgoing {
+				res.Unsent++ // gardé dans la boîte d'envoi, à corriger
+			} else {
+				res.Rejected++
+			}
 		}
 		if err != nil {
 			return err
@@ -103,6 +110,9 @@ func (e *Engine) flushQueue(ctx context.Context, res *Result) error {
 func (e *Engine) send(ctx context.Context, a store.Action) error {
 	if a.Entity == store.EntityTag {
 		return e.sendTag(ctx, a)
+	}
+	if a.Entity == store.EntityOutgoing {
+		return e.sendOutgoing(ctx, a)
 	}
 	if a.Entity == store.EntityFolder {
 		color, err := localFolderColor(ctx, e.Mailbox, a.ItemID)
@@ -152,6 +162,8 @@ func itemKey(a store.Action) string {
 		return "folder"
 	case store.EntityTag:
 		return "tag"
+	case store.EntityOutgoing:
+		return "outgoing"
 	}
 	return "msg_id"
 }

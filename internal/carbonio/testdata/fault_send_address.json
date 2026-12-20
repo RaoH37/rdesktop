@@ -1,0 +1,1 @@
+{"Body":{"Fault":{"Code":{"Value":"soap:Sender"},"Reason":{"Text":"invalid address: nobody@example.test"},"Detail":{"Error":{"_jsns":"urn:zimbra","Code":"mail.SEND_ABORTED_ADDRESS_FAILURE"}}},"_jsns":"urn:zimbraSoap"}}
