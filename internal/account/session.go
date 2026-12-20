@@ -41,6 +41,7 @@ type Session struct {
 	syncWake    chan struct{}
 	syncResched chan struct{}   // SetSyncInterval → Loop
 	syncEvery   atomic.Int64    // intervalle (time.Duration) ; 0 : défaut
+	directDel   atomic.Bool     // préférence PrefDirectDelete
 	engine      *appsync.Engine // nil sans synchronisation
 }
 

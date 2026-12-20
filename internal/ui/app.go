@@ -9,6 +9,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -48,6 +49,7 @@ func Run(svc *account.Service) {
 	c := &controller{app: a, th: th, svc: svc, win: a.NewWindow("rdesktop")}
 	c.win.Resize(fyne.NewSize(900, 640))
 	c.win.SetMaster() // fermer cette fenêtre quitte l'appli
+	c.win.Canvas().SetOnTypedKey(c.typedKey)
 	c.showStart()
 	c.win.ShowAndRun()
 	c.closeSession()
@@ -137,6 +139,27 @@ func (c *controller) showScreen(content fyne.CanvasObject, home *homeScreen) {
 	c.inSettings = false // showSettings le remet après coup
 	c.win.SetContent(content)
 	c.refreshMenu()
+}
+
+// typedKey : touches tapées quand aucun champ n'a le focus (un clic sur une
+// ligne de la liste des messages, qui n'est pas focalisable, retire le focus).
+// Suppr met les messages sélectionnés à la corbeille, comme le bouton
+// « Supprimer » ; rien tant qu'une fenêtre de dialogue ou une popin est
+// ouverte, ni hors de l'écran principal.
+func (c *controller) typedKey(ev *fyne.KeyEvent) {
+	h := c.home
+	if h == nil || c.win.Canvas().Overlays().Top() != nil {
+		return
+	}
+	if isDeleteKey(ev.Name, runtime.GOOS) {
+		h.actions.delete()
+	}
+}
+
+// isDeleteKey : touche de suppression d'un message. Les claviers Mac n'ont
+// pas toujours de touche Suppr : leur touche « delete » est Retour arrière.
+func isDeleteKey(k fyne.KeyName, goos string) bool {
+	return k == fyne.KeyDelete || (goos == "darwin" && k == fyne.KeyBackspace)
 }
 
 // background exécute work hors du thread UI puis done sur le thread UI.

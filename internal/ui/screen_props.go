@@ -53,21 +53,42 @@ func (h *homeScreen) showProperties() {
 	interval := widget.NewSelect(labels, nil)
 	interval.SetSelectedIndex(slices.Index(opts, sess.SyncInterval()))
 
+	deleteModes := []string{"Le mettre à la corbeille", "Le supprimer définitivement"}
+	deleteMode := widget.NewRadioGroup(deleteModes, nil)
+	deleteMode.Required = true
+	deleteMode.SetSelected(deleteModes[0])
+	if sess.DirectDelete() {
+		deleteMode.SetSelected(deleteModes[1])
+	}
+
 	items := []*widget.FormItem{
 		widget.NewFormItem("Synchroniser toutes les", interval),
+		widget.NewFormItem("Supprimer un message", deleteMode),
 	}
 	items[0].HintText = "Les actions (lu, déplacer, supprimer…) partent aussitôt."
+	items[1].HintText = "Dans la corbeille, la suppression est toujours définitive."
 
 	d := dialog.NewForm("Propriétés du compte", "Enregistrer", "Annuler", items, func(ok bool) {
 		if !ok {
 			return
 		}
 		every := opts[interval.SelectedIndex()]
-		if every == sess.SyncInterval() {
+		direct := deleteMode.Selected == deleteModes[1]
+		if every == sess.SyncInterval() && direct == sess.DirectDelete() {
 			return
 		}
 		background(10*time.Second,
-			func(ctx context.Context) (struct{}, error) { return struct{}{}, sess.SetSyncInterval(ctx, every) },
+			func(ctx context.Context) (struct{}, error) {
+				if every != sess.SyncInterval() {
+					if err := sess.SetSyncInterval(ctx, every); err != nil {
+						return struct{}{}, err
+					}
+				}
+				if direct != sess.DirectDelete() {
+					return struct{}{}, sess.SetDirectDelete(ctx, direct)
+				}
+				return struct{}{}, nil
+			},
 			func(_ struct{}, err error) {
 				if err != nil {
 					dialog.ShowInformation("Propriétés du compte", userMessage(err), c.win)

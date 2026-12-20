@@ -322,3 +322,29 @@ func TestPlaintextMailboxRecreated(t *testing.T) {
 		t.Fatalf("nouvelle base : %v", err)
 	}
 }
+
+func TestDirectDeletePref(t *testing.T) {
+	s, _ := newService(t)
+	ctx := context.Background()
+	sess := create(t, s, alice)
+	if sess.DirectDelete() {
+		t.Fatal("par défaut : corbeille attendue")
+	}
+	if err := sess.SetDirectDelete(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	id := sess.Account.ID
+	sess.Close()
+
+	sess, err := s.Unlock(ctx, id, alice.Password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	if !sess.DirectDelete() {
+		t.Fatal("après réouverture : suppression directe attendue")
+	}
+	if err := sess.SetDirectDelete(ctx, false); err != nil || sess.DirectDelete() {
+		t.Fatalf("retour à la corbeille : %v", err)
+	}
+}

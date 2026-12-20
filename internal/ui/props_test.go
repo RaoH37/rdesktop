@@ -7,6 +7,9 @@ import (
 
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
+
+	"github.com/RaoH37/rdesktop/internal/store"
+	appsync "github.com/RaoH37/rdesktop/internal/sync"
 )
 
 func TestIntervalLabel(t *testing.T) {
@@ -53,5 +56,34 @@ func TestFolderRowIcon(t *testing.T) {
 	r.set("2", "Réception", "", false, false)
 	if r.icon.Resource.Name() != theme.FolderIcon().Name() {
 		t.Fatalf("replié : icône %q", r.icon.Resource.Name())
+	}
+}
+
+func TestSplitDelete(t *testing.T) {
+	ms := []appsync.Header{{ID: "1", FolderID: "2"}, {ID: "2", FolderID: store.TrashFolderID}, {ID: "3", FolderID: "5"}}
+	ids := func(hs []appsync.Header) []string { return headerIDs(hs) }
+
+	trash, perm := splitDelete(ms, false)
+	if !slices.Equal(ids(trash), []string{"1", "3"}) || !slices.Equal(ids(perm), []string{"2"}) {
+		t.Fatalf("corbeille : %v / %v", ids(trash), ids(perm))
+	}
+	trash, perm = splitDelete(ms, true)
+	if len(trash) != 0 || !slices.Equal(ids(perm), []string{"1", "2", "3"}) {
+		t.Fatalf("direct : %v / %v", ids(trash), ids(perm))
+	}
+}
+
+func TestDeleteQuestion(t *testing.T) {
+	for _, tc := range []struct {
+		perm, trash int
+		want        string
+	}{
+		{1, 0, "Ce message sera supprimé définitivement, sur le serveur aussi.\nContinuer ?"},
+		{3, 0, "Ces 3 messages seront supprimés définitivement, sur le serveur aussi.\nContinuer ?"},
+		{1, 2, "Ce message sera supprimé définitivement, sur le serveur aussi.\nLes 2 messages qui ne sont pas dans la corbeille y seront mis.\nContinuer ?"},
+	} {
+		if got := deleteQuestion(tc.perm, tc.trash); got != tc.want {
+			t.Errorf("%d/%d : %q", tc.perm, tc.trash, got)
+		}
 	}
 }

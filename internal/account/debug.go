@@ -33,6 +33,9 @@ func (s *Service) newSession(ctx context.Context, acc store.Account, v *vault.Va
 	sess.level.Set(slog.LevelInfo)
 	sess.logger = applog.WithLevel(s.log(), &sess.level).With("account", acc.ID)
 	sess.loadSyncInterval(ctx)
+	if on, ok, err := mb.GetPref(ctx, PrefDirectDelete); err == nil && ok {
+		sess.directDel.Store(on == "1")
+	}
 	if on, ok, err := mb.GetPref(ctx, PrefDebug); err == nil && ok && on == "1" {
 		sess.applyDebug(true)
 	}

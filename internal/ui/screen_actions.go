@@ -110,30 +110,76 @@ func (a *messageActions) askMove() {
 	}, a.h.c.win)
 }
 
-// delete met le message à la corbeille ; depuis la corbeille, le supprime
-// définitivement après confirmation.
+// delete supprime les messages sélectionnés : à la corbeille, ou
+// définitivement (après confirmation) s'ils y sont déjà ou si le compte est
+// réglé ainsi (Propriétés du compte).
 func (a *messageActions) delete() {
-	m := a.h.current()
-	if m == nil {
+	ms := a.h.selectedHeaders()
+	if len(ms) == 0 {
 		return
 	}
-	if m.FolderID != store.TrashFolderID {
-		a.run(func(ctx context.Context, s *account.Session, ids []string) error { return s.Trash(ctx, ids) })
+	toTrash, permanent := splitDelete(ms, a.h.sess.DirectDelete())
+	trashIDs, permIDs := headerIDs(toTrash), headerIDs(permanent)
+	action := func(ctx context.Context, s *account.Session, _ []string) error {
+		if len(trashIDs) > 0 {
+			if err := s.Trash(ctx, trashIDs); err != nil {
+				return err
+			}
+		}
+		if len(permIDs) > 0 {
+			return s.DeletePermanently(ctx, permIDs)
+		}
+		return nil
+	}
+	if len(permIDs) == 0 {
+		a.h.runOn(ms, action)
 		return
 	}
-	what := "Ce message sera supprimé"
-	if n := a.h.sel.len(); n > 1 {
-		what = fmt.Sprintf("Ces %d messages seront supprimés", n)
-	}
-	dialog.ShowConfirm("Supprimer définitivement",
-		what+" définitivement, sur le serveur aussi.\nContinuer ?",
+	dialog.ShowConfirm("Supprimer définitivement", deleteQuestion(len(permIDs), len(trashIDs)),
 		func(ok bool) {
 			if ok {
-				a.run(func(ctx context.Context, s *account.Session, ids []string) error {
-					return s.DeletePermanently(ctx, ids)
-				})
+				a.h.runOn(ms, action)
 			}
 		}, a.h.c.win)
+}
+
+// splitDelete sépare les messages à mettre à la corbeille de ceux à
+// supprimer définitivement : ceux qui sont déjà dans la corbeille, ou tous
+// si direct.
+func splitDelete(ms []appsync.Header, direct bool) (toTrash, permanent []appsync.Header) {
+	for _, m := range ms {
+		if direct || m.FolderID == store.TrashFolderID {
+			permanent = append(permanent, m)
+		} else {
+			toTrash = append(toTrash, m)
+		}
+	}
+	return toTrash, permanent
+}
+
+// deleteQuestion : confirmation d'une suppression définitive de permanent
+// messages (et de la mise à la corbeille de toTrash autres).
+func deleteQuestion(permanent, toTrash int) string {
+	what := "Ce message sera supprimé"
+	if permanent > 1 {
+		what = fmt.Sprintf("Ces %d messages seront supprimés", permanent)
+	}
+	q := what + " définitivement, sur le serveur aussi."
+	switch {
+	case toTrash == 1:
+		q += "\nLe message qui n'est pas dans la corbeille y sera mis."
+	case toTrash > 1:
+		q += fmt.Sprintf("\nLes %d messages qui ne sont pas dans la corbeille y seront mis.", toTrash)
+	}
+	return q + "\nContinuer ?"
+}
+
+func headerIDs(ms []appsync.Header) []string {
+	ids := make([]string, len(ms))
+	for i, m := range ms {
+		ids[i] = m.ID
+	}
+	return ids
 }
 
 // run applique une action aux messages sélectionnés.
