@@ -65,10 +65,16 @@ func (s *Session) Token() carbonio.Token {
 //   - carbonio.ErrUnreachable : hors ligne, la session reste utilisable ;
 //   - ErrPasswordChanged : le serveur refuse le mot de passe qui a pourtant
 //     ouvert le compte local, voir UpdatePassword.
+//   - ErrNeedPassword : compte ouvert par le trousseau, sans mot de passe en
+//     mémoire (aucune requête n'est faite), voir UpdatePassword.
 func (s *Session) Connect(ctx context.Context) error {
 	s.mu.Lock()
 	pw := s.password
 	s.mu.Unlock()
+	if pw == "" {
+		s.setOffline()
+		return ErrNeedPassword
+	}
 
 	token, err := s.svc.auth.Login(carbonio.WithTrace(ctx, s.trace.Logger()), s.Account.SOAPURL, s.Account.Email, pw)
 	if err != nil {
@@ -88,7 +94,9 @@ func (s *Session) Connect(ctx context.Context) error {
 }
 
 // UpdatePassword : le mot de passe a changé sur le serveur pendant que le
-// compte est ouvert. Le nouveau est vérifié en ligne, puis protège le compte local.
+// compte est ouvert, ou il manque (compte ouvert par le trousseau, jeton
+// expiré : ErrNeedPassword). Il est vérifié en ligne, puis protège le compte
+// local et reste en mémoire pour se reconnecter.
 func (s *Session) UpdatePassword(ctx context.Context, newPassword string) error {
 	token, err := s.svc.auth.Login(carbonio.WithTrace(ctx, s.trace.Logger()), s.Account.SOAPURL, s.Account.Email, newPassword)
 	if err != nil {
@@ -136,6 +144,7 @@ func (s *Session) setOnline(t carbonio.Token) {
 	s.mu.Lock()
 	s.token, s.online, s.passwordRejected = t, true, false
 	s.mu.Unlock()
+	s.saveToken(t)
 }
 
 func (s *Session) setOffline() {

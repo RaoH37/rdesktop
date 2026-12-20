@@ -41,6 +41,14 @@ CREATE TABLE accounts (
 	last_used_at INTEGER NOT NULL DEFAULT 0
 );`,
 	},
+	{
+		version: 2,
+		name:    "device_key",
+		sql: `
+-- DEK enveloppée par une clé d'appareil gardée dans le trousseau du système
+-- (« se souvenir de moi sur cet ordinateur ») ; NULL : mot de passe demandé.
+ALTER TABLE accounts ADD COLUMN device_key BLOB;`,
+	},
 }
 
 // accountMigrations : schéma de account.db (fichier chiffré : tout est en
@@ -167,6 +175,17 @@ CREATE TABLE saved_searches (
 	name     TEXT NOT NULL,
 	criteria TEXT NOT NULL,
 	created  INTEGER NOT NULL
+);`,
+	},
+	{
+		version: 2,
+		name:    "secrets",
+		sql: `
+-- Secrets du compte (base chiffrée) : jeton de connexion Carbonio gardé pour
+-- « se souvenir de moi sur cet ordinateur » (account.Session.Remember).
+CREATE TABLE secrets (
+	name  TEXT PRIMARY KEY,
+	value TEXT NOT NULL
 );`,
 	},
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/RaoH37/rdesktop/internal/account"
 	"github.com/RaoH37/rdesktop/internal/applog"
 	"github.com/RaoH37/rdesktop/internal/carbonio"
+	"github.com/RaoH37/rdesktop/internal/keystore"
 	"github.com/RaoH37/rdesktop/internal/store"
 	appsync "github.com/RaoH37/rdesktop/internal/sync"
 	"github.com/RaoH37/rdesktop/internal/ui"
@@ -47,6 +48,7 @@ func run() error {
 		return err
 	}
 	svc.Log = logger
+	svc.Keys = keystore.System(root) // « se souvenir de moi sur cet ordinateur »
 	svc.Remote = func(soapURL string, token carbonio.Token, trace *slog.Logger) appsync.Remote {
 		return client.Mailbox(soapURL, token, trace)
 	}

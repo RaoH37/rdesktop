@@ -6,6 +6,7 @@
 //	                                  │ AES-256-GCM
 //	                                  ▼
 //	DEK aléatoire 256 bits, stockée chiffrée (« enveloppée ») dans app.db
+//	  ├─► WrapForDevice : DEK enveloppée par une clé d'appareil du trousseau
 //	  ├─► DatabaseKey : clé (HKDF) de la base du compte, chiffrée en entier
 //	  └─► NewWriter/NewReader : fichiers (.eml), une sous-clé HKDF par fichier
 //
@@ -117,6 +118,33 @@ func (v *Vault) Wrap(password string, iterations int) (Envelope, error) {
 		return Envelope{}, err
 	}
 	return Envelope{KDF: params, WrappedKey: wrapped}, nil
+}
+
+// DeviceKeySize : taille d'une clé d'appareil (WrapForDevice).
+const DeviceKeySize = keySize
+
+// NewDeviceKey tire une clé d'appareil aléatoire.
+func NewDeviceKey() []byte {
+	k := make([]byte, DeviceKeySize)
+	rand.Read(k)
+	return k
+}
+
+// WrapForDevice chiffre la DEK par une clé d'appareil (gardée dans le
+// trousseau du système : « se souvenir de moi »). aad lie le résultat à son
+// compte.
+func (v *Vault) WrapForDevice(deviceKey []byte, aad string) ([]byte, error) {
+	return seal(deviceKey, v.dek, []byte("rdesktop/dek-device:"+aad))
+}
+
+// UnlockWithDevice déchiffre une DEK enveloppée par WrapForDevice.
+// ErrCorrupted si la clé ou le compte ne correspondent pas.
+func UnlockWithDevice(deviceKey, wrapped []byte, aad string) (*Vault, error) {
+	dek, err := open(deviceKey, wrapped, []byte("rdesktop/dek-device:"+aad))
+	if err != nil {
+		return nil, ErrCorrupted
+	}
+	return newVault(dek)
 }
 
 // DatabaseKey renvoie la clé de la base du compte (account.db, chiffrée en

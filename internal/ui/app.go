@@ -24,6 +24,7 @@ import (
 
 	"github.com/RaoH37/rdesktop/internal/account"
 	"github.com/RaoH37/rdesktop/internal/carbonio"
+	"github.com/RaoH37/rdesktop/internal/keystore"
 )
 
 const appID = "io.github.raoh37.rdesktop"
@@ -38,7 +39,10 @@ type controller struct {
 	home *homeScreen      // écran principal affiché, sinon nil
 
 	inSettings bool // Paramètres > Interface affiché
-	uiGen      int  // dernier réglage d'interface demandé (applyUISettings)
+	// launching : premier affichage ; le dernier compte utilisé s'ouvre seul
+	// s'il est mémorisé sur cet ordinateur (showStart).
+	launching bool
+	uiGen     int // dernier réglage d'interface demandé (applyUISettings)
 }
 
 // Run affiche l'application et bloque jusqu'à la fermeture de la fenêtre.
@@ -47,7 +51,7 @@ func Run(svc *account.Service) {
 	th := newAppTheme(loadUISettings(context.Background(), svc))
 	a.Settings().SetTheme(th)
 
-	c := &controller{app: a, th: th, svc: svc, win: a.NewWindow("rdesktop")}
+	c := &controller{app: a, th: th, svc: svc, win: a.NewWindow("rdesktop"), launching: true}
 	c.win.Resize(fyne.NewSize(900, 640))
 	c.win.SetMaster() // fermer cette fenêtre quitte l'appli
 	c.win.Canvas().SetOnTypedKey(c.typedKey)
@@ -67,7 +71,43 @@ func (c *controller) showStart() {
 		c.showCreate(nil)
 		return
 	}
+	launching := c.launching
+	c.launching = false
+	if launching && accounts[0].DeviceKey != nil { // le plus récemment utilisé
+		c.openAccount(accounts[0])
+		return
+	}
 	c.showPicker(accounts)
+}
+
+// rememberCheck : case « Se souvenir de moi sur cet ordinateur », masquée
+// sans trousseau.
+func (c *controller) rememberCheck(checked bool) *widget.Check {
+	ch := widget.NewCheck("Se souvenir de moi sur cet ordinateur", nil)
+	ch.SetChecked(checked)
+	ch.Hidden = !c.svc.RememberAvailable()
+	return ch
+}
+
+// startSession affiche le compte ouvert par mot de passe, puis le mémorise
+// sur cet ordinateur (ou l'oublie) selon la case cochée. Un échec du
+// trousseau n'empêche pas d'utiliser le compte.
+func (c *controller) startSession(sess *account.Session, remember bool) {
+	c.sess = sess
+	c.showHome()
+	if !c.svc.RememberAvailable() || remember == sess.Remembered() {
+		return
+	}
+	background(3*time.Minute, func(ctx context.Context) (struct{}, error) {
+		if remember {
+			return struct{}{}, sess.Remember(ctx)
+		}
+		return struct{}{}, sess.Forget(ctx)
+	}, func(_ struct{}, err error) {
+		if err != nil && c.sess == sess {
+			dialog.ShowInformation("Se souvenir de moi", userMessage(err), c.win)
+		}
+	})
 }
 
 // updateMenu reconstruit le menu principal selon l'écran affiché et le
@@ -200,11 +240,14 @@ func userMessage(err error) string {
 		return "Email ou mot de passe refusé par le serveur."
 	case errors.Is(err, carbonio.ErrUnreachable):
 		return "Serveur injoignable : vérifiez l'adresse du serveur et votre connexion."
+	case errors.Is(err, keystore.ErrUnavailable):
+		return "Trousseau du système indisponible : le mot de passe restera demandé à chaque ouverture."
 	case errors.Is(err, context.DeadlineExceeded):
 		return "Le serveur ne répond pas (délai dépassé)."
 	case errors.Is(err, carbonio.ErrNoToken),
 		errors.Is(err, account.ErrAlreadyExists),
 		errors.Is(err, account.ErrPasswordChanged),
+		errors.Is(err, account.ErrNeedPassword),
 		errors.Is(err, account.ErrBodyUnavailable),
 		errors.Is(err, account.ErrInvalidInput):
 		return capitalize(err.Error()) + "."

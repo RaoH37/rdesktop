@@ -142,3 +142,22 @@ func TestStreamDetectsTamperingAndTruncation(t *testing.T) {
 		t.Error("aad différent : doit être rejeté")
 	}
 }
+
+func TestDeviceWrap(t *testing.T) {
+	v, _ := newTestVault(t)
+	k := NewDeviceKey()
+	wrapped, err := v.WrapForDevice(k, "acc1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2, err := UnlockWithDevice(k, wrapped, "acc1")
+	if err != nil || !bytes.Equal(v2.DatabaseKey(), v.DatabaseKey()) {
+		t.Fatalf("déverrouillage : %v", err)
+	}
+	if _, err := UnlockWithDevice(NewDeviceKey(), wrapped, "acc1"); !errors.Is(err, ErrCorrupted) {
+		t.Fatal("autre clé d'appareil acceptée")
+	}
+	if _, err := UnlockWithDevice(k, wrapped, "acc2"); !errors.Is(err, ErrCorrupted) {
+		t.Fatal("autre compte accepté")
+	}
+}

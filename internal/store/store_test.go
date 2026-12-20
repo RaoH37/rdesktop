@@ -210,3 +210,44 @@ func TestPlaintextDB(t *testing.T) {
 		t.Fatalf("seconde suppression : %v", err)
 	}
 }
+
+func TestSecretsAndDeviceKey(t *testing.T) {
+	ctx := context.Background()
+	m, err := OpenMailbox(filepath.Join(t.TempDir(), "account.db"), testKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if _, ok, err := m.GetSecret(ctx, "token"); ok || err != nil {
+		t.Fatalf("absent : %v %v", ok, err)
+	}
+	m.SetSecret(ctx, "token", "a")
+	m.SetSecret(ctx, "token", "b")
+	if v, ok, _ := m.GetSecret(ctx, "token"); !ok || v != "b" {
+		t.Fatalf("relu : %q", v)
+	}
+	if err := m.DeleteSecret(ctx, "token"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := m.GetSecret(ctx, "token"); ok {
+		t.Fatal("non effacé")
+	}
+
+	a := openTestApp(t)
+	acc := Account{ID: "a1", Email: "alice@example.test", SOAPURL: "u", MailDir: "d", KDFAlgo: "x", KDFIter: 1,
+		KDFSalt: []byte{1}, WrappedKey: []byte{2}, CreatedAt: time.Unix(1, 0)}
+	if err := a.InsertAccount(ctx, acc); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := a.GetAccount(ctx, "a1"); got.DeviceKey != nil {
+		t.Fatal("clé d'appareil par défaut")
+	}
+	a.SetDeviceKey(ctx, "a1", []byte{9})
+	if got, _ := a.GetAccount(ctx, "a1"); len(got.DeviceKey) != 1 {
+		t.Fatal("clé d'appareil non enregistrée")
+	}
+	a.SetDeviceKey(ctx, "a1", nil)
+	if l, _ := a.ListAccounts(ctx); l[0].DeviceKey != nil {
+		t.Fatal("clé d'appareil non effacée")
+	}
+}

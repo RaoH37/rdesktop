@@ -29,6 +29,7 @@ import (
 
 	"github.com/RaoH37/rdesktop/internal/applog"
 	"github.com/RaoH37/rdesktop/internal/carbonio"
+	"github.com/RaoH37/rdesktop/internal/keystore"
 	"github.com/RaoH37/rdesktop/internal/store"
 	"github.com/RaoH37/rdesktop/internal/vault"
 )
@@ -70,6 +71,9 @@ type Service struct {
 	Remote RemoteFactory
 	// Log : journal (métadonnées seulement, voir internal/applog) ; nil = aucun.
 	Log *slog.Logger
+	// Keys : trousseau du système, pour « se souvenir de moi sur cet
+	// ordinateur » (Session.Remember) ; nil = option indisponible.
+	Keys keystore.Store
 }
 
 // Open ouvre (ou crée) app.db dans root.
@@ -239,6 +243,18 @@ func (s *Service) Unlock(ctx context.Context, id, password string) (*Session, er
 		s.log().Info("déverrouillage refusé", "account", id, applog.Err(err))
 		return nil, err
 	}
+	sess, err := s.openSession(ctx, acc, v, password)
+	if err != nil {
+		return nil, err
+	}
+	s.log().Info("compte déverrouillé", "account", id)
+	return sess, nil
+}
+
+// openSession ouvre la base du compte déverrouillé (v) et prépare la session ;
+// password : "" si le compte a été ouvert par le trousseau (UnlockRemembered).
+func (s *Service) openSession(ctx context.Context, acc store.Account, v *vault.Vault, password string) (*Session, error) {
+	id := acc.ID
 	dbPath := filepath.Join(s.accountDir(id), "account.db")
 	if store.IsPlaintextDB(dbPath) {
 		// Base d'avant le chiffrement du fichier entier : recréée, la
@@ -259,7 +275,6 @@ func (s *Service) Unlock(ctx context.Context, id, password string) (*Session, er
 		return nil, err
 	}
 	acc.LastUsedAt = now
-	s.log().Info("compte déverrouillé", "account", id)
 	return s.newSession(ctx, acc, v, mb, password), nil
 }
 
@@ -301,6 +316,11 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	}
 	if err := s.app.DeleteAccount(ctx, id); err != nil {
 		return err
+	}
+	if acc.DeviceKey != nil && s.Keys != nil {
+		if err := s.Keys.Delete(deviceKeyName(id)); err != nil {
+			s.log().Warn("clé d'appareil non effacée du trousseau", "account", id, applog.Err(err))
+		}
 	}
 	// Garde-fou : on ne supprime que des dossiers créés par l'appli,
 	// dont le nom est l'ID du compte.

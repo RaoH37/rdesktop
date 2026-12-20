@@ -352,9 +352,9 @@ func (h *homeScreen) showStatus(st appsync.Status) {
 	if n := st.Result.Rejected; n > 0 && !st.Running {
 		dialog.ShowInformation("Modifications refusées", rejectedText(n), h.c.win)
 	}
-	if errors.Is(st.Err, account.ErrPasswordChanged) && !h.asking {
+	if (errors.Is(st.Err, account.ErrPasswordChanged) || errors.Is(st.Err, account.ErrNeedPassword)) && !h.asking {
 		h.asking = true
-		h.c.askNewPassword(h.sess, func() {
+		h.c.askNewPassword(h.sess, errors.Is(st.Err, account.ErrNeedPassword), func() {
 			h.asking = false
 			h.sess.SyncNow()
 		})
@@ -719,12 +719,21 @@ func (r *messageRow) set(h appsync.Header, now time.Time, tagColor string, selec
 }
 
 // askNewPassword : le serveur refuse le mot de passe qui a ouvert le compte
-// local. On demande le nouveau, qui re-protège le compte local.
-func (c *controller) askNewPassword(sess *account.Session, done func()) {
+// local, ou (expired) le compte a été ouvert par le trousseau et la session
+// sur le serveur a expiré. On demande le mot de passe, qui re-protège le
+// compte local et reste en mémoire pour se reconnecter.
+func (c *controller) askNewPassword(sess *account.Session, expired bool, done func()) {
 	entry := widget.NewPasswordEntry()
+	title := "Nouveau mot de passe"
 	msg := widget.NewLabel("Le serveur refuse votre mot de passe actuel.\n" +
 		"S'il a été changé, saisissez le nouveau. Vous pouvez aussi continuer hors ligne.")
-	dialog.ShowCustomConfirm("Nouveau mot de passe", "Valider", "Continuer hors ligne",
+	if expired {
+		title = "Mot de passe"
+		msg.SetText("Votre session sur le serveur a expiré.\n" +
+			"Saisissez votre mot de passe pour reprendre la synchronisation.\n" +
+			"Vous pouvez aussi continuer hors ligne.")
+	}
+	dialog.ShowCustomConfirm(title, "Valider", "Continuer hors ligne",
 		container.NewVBox(msg, entry), func(ok bool) {
 			if !ok {
 				return

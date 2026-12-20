@@ -60,9 +60,10 @@ func (c *controller) showCreate(cancel func()) {
 
 	status := widget.NewLabelWithStyle("", fyne.TextAlignCenter, fyne.TextStyle{})
 	activity := widget.NewActivity()
+	remember := c.rememberCheck(false)
 
 	var submit *widget.Button
-	inputs := []fyne.Disableable{email, password, server, mailDir, browse}
+	inputs := []fyne.Disableable{email, password, server, mailDir, browse, remember}
 	setBusy := func(busy bool) {
 		for _, w := range inputs {
 			if busy {
@@ -100,8 +101,7 @@ func (c *controller) showCreate(cancel func()) {
 					return
 				}
 				c.closeSession() // compte ouvert avant l'ajout
-				c.sess = sess
-				c.showHome()
+				c.startSession(sess, remember.Checked)
 			})
 	})
 	submit.Importance = widget.HighImportance
@@ -119,6 +119,7 @@ func (c *controller) showCreate(cancel func()) {
 	c.setScreen(card(560,
 		title,
 		form,
+		container.NewCenter(remember),
 		status,
 		container.NewCenter(buttons),
 	))

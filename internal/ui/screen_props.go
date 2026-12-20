@@ -88,6 +88,12 @@ func (h *homeScreen) showProperties() {
 	items[0].HintText = "Les actions (lu, déplacer, supprimer…) partent aussitôt."
 	items[1].HintText = "Dans la corbeille, la suppression est toujours définitive."
 	items[2].HintText = "Adresses en @" + sess.Domain() + " dans le lecteur ; cercle vide : aucune couleur."
+	remember := c.rememberCheck(sess.Remembered())
+	if c.svc.RememberAvailable() {
+		item := widget.NewFormItem("Connexion", remember)
+		item.HintText = "Sans mot de passe à l'ouverture, grâce au trousseau du système."
+		items = append(items, item)
+	}
 
 	d := dialog.NewForm("Propriétés du compte", "Enregistrer", "Annuler", items, func(ok bool) {
 		if !ok {
@@ -95,10 +101,12 @@ func (h *homeScreen) showProperties() {
 		}
 		every := opts[interval.SelectedIndex()]
 		direct := deleteMode.Selected == deleteModes[1]
-		if every == sess.SyncInterval() && direct == sess.DirectDelete() && accent == sess.DomainColor() {
+		keep := remember.Checked
+		if every == sess.SyncInterval() && direct == sess.DirectDelete() && accent == sess.DomainColor() &&
+			(remember.Hidden || keep == sess.Remembered()) {
 			return
 		}
-		background(10*time.Second,
+		background(3*time.Minute, // le trousseau peut demander son mot de passe
 			func(ctx context.Context) (struct{}, error) {
 				if every != sess.SyncInterval() {
 					if err := sess.SetSyncInterval(ctx, every); err != nil {
@@ -111,7 +119,16 @@ func (h *homeScreen) showProperties() {
 					}
 				}
 				if accent != sess.DomainColor() {
-					return struct{}{}, sess.SetDomainColor(ctx, accent)
+					if err := sess.SetDomainColor(ctx, accent); err != nil {
+						return struct{}{}, err
+					}
+				}
+				switch {
+				case remember.Hidden || keep == sess.Remembered():
+				case keep:
+					return struct{}{}, sess.Remember(ctx)
+				default:
+					return struct{}{}, sess.Forget(ctx)
 				}
 				return struct{}{}, nil
 			},

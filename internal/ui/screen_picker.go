@@ -23,7 +23,7 @@ func (c *controller) showPicker(accounts []store.Account) {
 	tiles := make([]fyne.CanvasObject, 0, len(accounts)+1)
 	for _, acc := range accounts { // du plus récemment utilisé au plus ancien
 		tiles = append(tiles, newTile(theme.AccountIcon(), acc.Email, serverHost(acc.SOAPURL),
-			func() { c.showLogin(acc) }))
+			func() { c.openAccount(acc) }))
 	}
 	tiles = append(tiles, newTile(theme.ContentAddIcon(), "Ajouter un compte", "",
 		func() { c.showCreate(c.showStart) }))
@@ -45,14 +45,43 @@ func serverHost(soapURL string) string {
 	return soapURL
 }
 
+// openAccount : un compte mémorisé sur cet ordinateur s'ouvre par le
+// trousseau du système, sans mot de passe ; sinon (ou en cas d'échec),
+// l'écran de connexion le demande.
+func (c *controller) openAccount(acc store.Account) {
+	if acc.DeviceKey == nil || !c.svc.RememberAvailable() {
+		c.showLogin(acc, "")
+		return
+	}
+	msg := widget.NewLabelWithStyle("Ouverture de "+acc.Email+"…", fyne.TextAlignCenter, fyne.TextStyle{})
+	activity := widget.NewActivity()
+	activity.Start()
+	c.setScreen(card(460, container.NewCenter(activity), msg))
+	// Le système peut demander de déverrouiller le trousseau : délai large.
+	background(3*time.Minute,
+		func(ctx context.Context) (*account.Session, error) { return c.svc.UnlockRemembered(ctx, acc.ID) },
+		func(sess *account.Session, err error) {
+			activity.Stop()
+			if err != nil {
+				c.showLogin(acc, "Ouverture automatique impossible : saisissez votre mot de passe.")
+				return
+			}
+			c.sess = sess
+			c.showHome()
+		})
+}
+
 // showLogin : connexion à un compte (mot de passe), ou suppression du compte.
-func (c *controller) showLogin(acc store.Account) {
+// notice : message affiché sous le mot de passe ("" : aucun).
+func (c *controller) showLogin(acc store.Account, notice string) {
 	password := widget.NewPasswordEntry()
 	password.SetPlaceHolder("Mot de passe")
 	// Message d'état : affiché seulement quand il a un texte (pas de ligne
 	// vide entre le champ et le bouton).
-	status := widget.NewLabelWithStyle("", fyne.TextAlignCenter, fyne.TextStyle{})
-	status.Hide()
+	status := widget.NewLabelWithStyle(notice, fyne.TextAlignCenter, fyne.TextStyle{})
+	status.Wrapping = fyne.TextWrapWord
+	status.Hidden = notice == ""
+	remember := c.rememberCheck(acc.DeviceKey != nil)
 	var screen fyne.CanvasObject
 	syncStatus := func() {
 		status.Hidden = status.Text == ""
@@ -71,7 +100,7 @@ func (c *controller) showLogin(acc store.Account) {
 
 	var open, back, remove *widget.Button
 	setBusy := func(busy bool) {
-		for _, w := range []fyne.Disableable{password, open, changed, back, remove} {
+		for _, w := range []fyne.Disableable{password, remember, open, changed, back, remove} {
 			if busy {
 				w.Disable()
 			} else {
@@ -96,8 +125,7 @@ func (c *controller) showLogin(acc store.Account) {
 			syncStatus()
 			return
 		}
-		c.sess = sess
-		c.showHome()
+		c.startSession(sess, remember.Checked)
 	}
 
 	open = widget.NewButton("Se connecter", func() {
@@ -151,6 +179,7 @@ func (c *controller) showLogin(acc store.Account) {
 		email,
 		host,
 		password,
+		remember,
 		status,
 		container.NewCenter(container.NewHBox(activity, open)),
 		changed,

@@ -46,6 +46,9 @@ type Account struct {
 	KDFIter    int
 	KDFSalt    []byte
 	WrappedKey []byte
+	// DeviceKey : DEK enveloppée par la clé d'appareil du trousseau (nil :
+	// le compte ne se souvient pas de cet ordinateur).
+	DeviceKey  []byte
 	CreatedAt  time.Time
 	LastUsedAt time.Time // zéro si jamais ouvert
 }
@@ -61,11 +64,14 @@ func OpenApp(path string) (*App, error) {
 
 const accountColumns = `id, email, soap_url, mail_dir, kdf_algo, kdf_iter, kdf_salt, wrapped_key, created_at, last_used_at`
 
+// selectColumns : accountColumns et les colonnes ajoutées ensuite.
+const selectColumns = accountColumns + `, device_key`
+
 func scanAccount(row interface{ Scan(...any) error }) (Account, error) {
 	var a Account
 	var created, used int64
 	err := row.Scan(&a.ID, &a.Email, &a.SOAPURL, &a.MailDir, &a.KDFAlgo, &a.KDFIter,
-		&a.KDFSalt, &a.WrappedKey, &created, &used)
+		&a.KDFSalt, &a.WrappedKey, &created, &used, &a.DeviceKey)
 	a.CreatedAt = time.Unix(created, 0)
 	if used > 0 {
 		a.LastUsedAt = time.Unix(used, 0)
@@ -76,7 +82,7 @@ func scanAccount(row interface{ Scan(...any) error }) (Account, error) {
 // ListAccounts renvoie les comptes, le plus récemment utilisé en premier.
 func (a *App) ListAccounts(ctx context.Context) ([]Account, error) {
 	rows, err := a.sql.QueryContext(ctx,
-		`SELECT `+accountColumns+` FROM accounts ORDER BY last_used_at DESC, email`)
+		`SELECT `+selectColumns+` FROM accounts ORDER BY last_used_at DESC, email`)
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +102,7 @@ func (a *App) ListAccounts(ctx context.Context) ([]Account, error) {
 // GetAccount renvoie un compte par son ID, ou ErrNotFound.
 func (a *App) GetAccount(ctx context.Context, id string) (Account, error) {
 	acc, err := scanAccount(a.sql.QueryRowContext(ctx,
-		`SELECT `+accountColumns+` FROM accounts WHERE id = ?`, id))
+		`SELECT `+selectColumns+` FROM accounts WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Account{}, ErrNotFound
 	}
@@ -124,6 +130,12 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 func (a *App) UpdateAccountKey(ctx context.Context, id, algo string, iter int, salt, wrapped []byte) error {
 	return a.execOne(ctx, `UPDATE accounts SET kdf_algo = ?, kdf_iter = ?, kdf_salt = ?, wrapped_key = ? WHERE id = ?`,
 		algo, iter, salt, wrapped, id)
+}
+
+// SetDeviceKey enregistre la DEK enveloppée par la clé d'appareil (nil :
+// l'efface).
+func (a *App) SetDeviceKey(ctx context.Context, id string, wrapped []byte) error {
+	return a.execOne(ctx, `UPDATE accounts SET device_key = ? WHERE id = ?`, wrapped, id)
 }
 
 // TouchAccount enregistre la date de dernière ouverture.

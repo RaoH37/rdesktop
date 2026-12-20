@@ -27,6 +27,8 @@ Paquets Ubuntu pour compiler : `gcc libgl1-mesa-dev libxcursor-dev libxrandr-dev
 - **Dépendances** : seules `fyne.io/fyne/v2`, `github.com/ncruces/go-sqlite3` et `github.com/RaoH37/gosoap/v2`
   sont autorisées (plus les dépendances qu'elles tirent : `ncruces/go-sqlite3-wasm`, `ncruces/julianday`,
   `lukechampine.com/adiantum`, `golang.org/x/crypto`, `x/sys`… validées par l'utilisateur).
+  Dépendances directes validées pour le trousseau (`internal/keystore`) : `github.com/godbus/dbus/v5`
+  (Secret Service sous Linux) et `golang.org/x/sys` (DPAPI sous Windows).
   **Demander avant d'en ajouter une**, même petite, même `golang.org/x/...`.
   Expliquer pourquoi la stdlib ne suffit pas.
 - **Synchronisation en pur SOAP + REST** : pas d'IMAP. **Pas d'appels du mode conversation**
@@ -52,11 +54,13 @@ internal/sync/     moteur de synchronisation (envoi des actions, puis lecture) ;
 internal/message/  lecture d'un .eml (MIME, stdlib uniquement) : en-têtes, texte, pièces jointes
 internal/ui/       Fyne uniquement ; ne fait jamais d'appel réseau ni de SQL
 internal/applog/   journal (log/slog) : fichier tournant, catégories d'erreurs, sortie des plantages
+internal/keystore/ trousseau du système (Secret Service / DPAPI / Keychain) : clé d'appareil de « Se souvenir de moi »
 ```
 
 Dépendances : `ui` → `account` → `sync` → `store`, `vault`, `carbonio` (types seulement : le moteur passe par
 l'interface `sync.Remote`, implémentée par `carbonio.Mailbox`), et `account` → `message`.
-`store`, `vault`, `message` et `applog` ne dépendent de rien d'interne ; `carbonio`, `sync` et `account`
+`account` → `keystore` (`Service.Keys`, nil = indisponible).
+`store`, `vault`, `message`, `keystore` et `applog` ne dépendent de rien d'interne ; `carbonio`, `sync` et `account`
 utilisent `applog` (logger injecté : `Service.Log`, `Engine.Log` ; nil = rien n'est écrit).
 L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
 
@@ -64,16 +68,19 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
 
 ```
 <os.UserConfigDir()>/rdesktop/
-  app.db                           comptes : email, URL SOAP, dossier des mails, paramètres KDF, DEK chiffrée ;
+  app.db                           comptes : email, URL SOAP, dossier des mails, paramètres KDF, DEK chiffrée,
+                                   DEK enveloppée par la clé d'appareil (device_key, si « Se souvenir de moi ») ;
                                    préférences d'interface en clair (ui_theme, ui_font, ui_text_size)
   rdesktop.log, rdesktop.log.1     journal (5 Mio puis génération suivante) ; crash.log : piles des plantages
   accounts/<id>/account.db         base du compte, fichier chiffré (préférences, sync_queue, dossiers, messages,
-                                   index plein texte, tags, recherches)
+                                   index plein texte, tags, recherches, secrets : token Carbonio si mémorisé)
+  keystore/*.dpapi                 Windows seulement : clés d'appareil protégées par DPAPI
   accounts/<id>/soap-debug.log     trace SOAP, seulement en mode debug du compte (données personnelles en clair)
   accounts/<id>/mail/              .eml chiffrés (ou <dossier choisi par l'utilisateur>/<id>)
 ```
 
-- Au lancement : aucun compte → formulaire de création, sinon sélection du compte et saisie du mot de passe.
+- Au lancement : aucun compte → formulaire de création, sinon sélection du compte et saisie du mot de passe ;
+  le premier compte (dernier utilisé) s'ouvre sans mot de passe s'il est mémorisé (`controller.launching`).
 - Création : les identifiants sont vérifiés en ligne. En cas d'échec, rien ne reste sur le disque.
   L'utilisateur ne saisit que le nom du serveur (proposé d'après le domaine de l'email) ;
   `account.SOAPURLForServer` construit `https://<serveur>/service/soap` (toujours https, chemin saisi ignoré).
@@ -81,10 +88,19 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
 
 ### Chiffrement (décisions de l'utilisateur, à ne pas remettre en cause sans lui)
 
-- **Le mot de passe Carbonio est demandé à chaque lancement et n'est jamais stocké.**
+- **Le mot de passe Carbonio n'est jamais stocké.** Par défaut il est demandé à chaque lancement :
   PBKDF2-SHA256 (600 000 itérations) → KEK → déchiffre la DEK du compte. Ça permet d'ouvrir hors ligne.
   Le mot de passe reste en mémoire dans `account.Session` pour se reconnecter.
-  Pas de trousseau système.
+- **« Se souvenir de moi sur cet ordinateur »** (case à cocher, décochée par défaut : connexion, création,
+  Propriétés du compte ; masquée sans trousseau) : une **clé d'appareil** aléatoire (32 octets, `vault.NewDeviceKey`)
+  est rangée dans le trousseau du système (`internal/keystore` : Secret Service par D-Bus sous Linux, DPAPI sous
+  Windows, commande `security` sous macOS ; entrée `account:<id>`) ; la DEK enveloppée par cette clé
+  (`vault.WrapForDevice`, aad `rdesktop/dek-device:<id>`) va dans `accounts.device_key` d'app.db ; le token
+  Carbonio (et son expiration) dans la table `secrets` d'account.db (`carbonio_token`), réécrit à chaque connexion.
+  Ouverture : `Service.UnlockRemembered` (`ErrNotRemembered` → écran du mot de passe) ; sans token valide,
+  `Connect` renvoie `ErrNeedPassword` sans appel réseau : le compte reste hors ligne et l'UI demande le mot de
+  passe (`askNewPassword`, `Session.UpdatePassword`). `Session.Remember`/`Forget` ; supprimer le compte efface
+  l'entrée du trousseau. Tests du vrai trousseau : `RDESKTOP_KEYSTORE_TEST=1 go test ./internal/keystore`.
 - **On chiffre les fichiers, pas les colonnes** :
   - `account.db` : **un fichier par compte, chiffré en entier** (pages et journal WAL) par la VFS `adiantum`
     de ncruces/go-sqlite3, clé `vault.DatabaseKey()` = HKDF(DEK, `"rdesktop/account.db"`) passée en
@@ -264,7 +280,7 @@ et la placer dans `testdata/`.
 ## Sécurité et vie privée
 
 - Le mot de passe n'est jamais stocké (voir « Chiffrement »).
-  Aucun token n'est conservé sur disque pour l'instant ; s'il le fallait : dans account.db (chiffrée), jamais app.db.
+  Le token Carbonio n'est conservé que si le compte est mémorisé, dans account.db (chiffrée), jamais app.db.
 - Ne jamais logguer : tokens, mots de passe, adresses, sujets, contenus de messages.
   **Journal** (`internal/applog`) : métadonnées seulement (étapes, durées, compteurs, ID local du compte,
   ID d'éléments du serveur, codes de faute). Une erreur se journalise **toujours** par `applog.Err(err)`
