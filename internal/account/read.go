@@ -52,6 +52,26 @@ func (s *Session) SaveAttachment(ctx context.Context, id, part string, w io.Writ
 	return err
 }
 
+// MessageSource renvoie le .eml brut du message id (téléchargé à la demande
+// comme pour OpenMessage), limité à ses limit premiers octets ; truncated :
+// le message est plus long. Chaque bloc lu est authentifié par le
+// déchiffrement : un .eml altéré dans la partie lue renvoie une erreur.
+func (s *Session) MessageSource(ctx context.Context, id string, limit int64) (src []byte, truncated bool, err error) {
+	body, err := s.openBody(ctx, id)
+	if err != nil {
+		return nil, false, err
+	}
+	defer body.Close()
+	src, err = io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil {
+		return nil, false, fmt.Errorf("lecture du contenu: %w", err)
+	}
+	if int64(len(src)) > limit {
+		return src[:limit], true, nil
+	}
+	return src, false, nil
+}
+
 func (s *Session) openBody(ctx context.Context, id string) (io.ReadCloser, error) {
 	body, err := appsync.OpenBody(s.Vault, s.Account.MailDir, id)
 	if !errors.Is(err, os.ErrNotExist) {

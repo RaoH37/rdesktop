@@ -23,23 +23,23 @@ type messageActions struct {
 	h   *homeScreen
 	bar fyne.CanvasObject
 
-	read, flag, move, del *widget.Button
+	read, flag, del, source *widget.Button
 }
 
 func newMessageActions(h *homeScreen) *messageActions {
 	a := &messageActions{h: h}
 	a.read = widget.NewButtonWithIcon("", theme.MailComposeIcon(), a.toggleRead)
 	a.flag = widget.NewButtonWithIcon("", theme.ConfirmIcon(), a.toggleFlag)
-	a.move = widget.NewButtonWithIcon("Déplacer…", theme.FolderIcon(), a.askMove)
 	a.del = widget.NewButtonWithIcon("Supprimer", theme.DeleteIcon(), a.delete)
-	a.bar = container.NewHBox(a.read, a.flag, a.move, a.del)
+	a.source = widget.NewButtonWithIcon("Source", theme.FileTextIcon(), a.h.showSource)
+	a.bar = container.NewHBox(a.read, a.flag, a.del, a.source)
 	a.update(nil)
 	return a
 }
 
 // update adapte les boutons au message sélectionné (nil : aucun).
 func (a *messageActions) update(m *appsync.Header) {
-	buttons := []*widget.Button{a.read, a.flag, a.move, a.del}
+	buttons := []*widget.Button{a.read, a.flag, a.del, a.source}
 	if m == nil {
 		a.read.SetText("Marquer non lu")
 		a.flag.SetText("Suivre")
@@ -50,6 +50,9 @@ func (a *messageActions) update(m *appsync.Header) {
 	}
 	for _, b := range buttons {
 		b.Enable()
+	}
+	if a.h.sel.len() > 1 { // la source ne s'affiche que pour un message
+		a.source.Disable()
 	}
 	if m.Unread() {
 		a.read.SetText("Marquer lu")
@@ -79,35 +82,6 @@ func (a *messageActions) toggleFlag() {
 			return s.SetFlagged(ctx, ids, !flagged)
 		})
 	}
-}
-
-// askMove propose les autres dossiers du compte.
-func (a *messageActions) askMove() {
-	m := a.h.current()
-	if m == nil {
-		return
-	}
-	choices := moveTargets(a.h.folders, m.FolderID)
-	labels := make([]string, len(choices))
-	for i, c := range choices {
-		labels[i] = c.Label
-	}
-	sel := widget.NewSelect(labels, nil)
-	sel.PlaceHolder = "Choisir un dossier"
-	title := "Déplacer le message"
-	if n := a.h.sel.len(); n > 1 {
-		title = fmt.Sprintf("Déplacer %d messages", n)
-	}
-	dialog.ShowCustomConfirm(title, "Déplacer", "Annuler", sel, func(ok bool) {
-		i := sel.SelectedIndex()
-		if !ok || i < 0 {
-			return
-		}
-		target := choices[i].ID
-		a.run(func(ctx context.Context, s *account.Session, ids []string) error {
-			return s.Move(ctx, ids, target)
-		})
-	}, a.h.c.win)
 }
 
 // delete supprime les messages sélectionnés : à la corbeille, ou

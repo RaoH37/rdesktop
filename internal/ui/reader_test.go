@@ -25,3 +25,27 @@ func TestReaderRecipientsFromEML(t *testing.T) {
 	}
 	t.Logf("À : %s ; Cc : %s", r.to.Text, r.cc.Text)
 }
+
+func TestSourceText(t *testing.T) {
+	raw := []byte("Subject: caf\xe9\r\n\r\nligne 1\r\nligne 2\n")
+	if got := sourceText(raw); got != "Subject: caf�\n\nligne 1\nligne 2\n" {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestSourceRows(t *testing.T) {
+	rows := sourceRows("a\tb\n\tc\n")
+	if len(rows) != 3 || len(rows[2].Cells) != 0 {
+		t.Fatalf("%d lignes", len(rows))
+	}
+	line := func(r int) string {
+		var b []rune
+		for _, c := range rows[r].Cells {
+			b = append(b, c.Rune)
+		}
+		return string(b)
+	}
+	if line(0) != "a       b" || line(1) != "        c" {
+		t.Fatalf("%q, %q", line(0), line(1))
+	}
+}

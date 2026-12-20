@@ -220,6 +220,16 @@ func TestOpenMessage(t *testing.T) {
 		t.Fatalf("pièce jointe = %q, %v", buf.String(), err)
 	}
 
+	// Source brute, entière puis tronquée.
+	src, cut, err := sess.MessageSource(ctx, "100", 1<<20)
+	if err != nil || cut || !strings.Contains(string(src), "Subject: Bonjour") {
+		t.Fatalf("source = %q, %v, %v", src, cut, err)
+	}
+	head, cut, err := sess.MessageSource(ctx, "100", 10)
+	if err != nil || !cut || string(head) != string(src[:10]) {
+		t.Fatalf("source tronquée = %q, %v, %v", head, cut, err)
+	}
+
 	// Fichier altéré : erreur, pas de contenu partiel.
 	path := filepath.Join(sess.Account.MailDir, "100.eml")
 	raw, _ := os.ReadFile(path)
@@ -227,6 +237,9 @@ func TestOpenMessage(t *testing.T) {
 	os.WriteFile(path, raw, 0o600)
 	if _, err := sess.OpenMessage(ctx, "100"); err == nil {
 		t.Fatal("contenu altéré accepté")
+	}
+	if _, _, err := sess.MessageSource(ctx, "100", 1<<20); err == nil {
+		t.Fatal("source altérée acceptée")
 	}
 }
 

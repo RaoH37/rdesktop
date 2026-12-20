@@ -124,7 +124,7 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
    `Canvas.SetOnTypedKey` : seulement quand aucun champ n'a le focus et qu'aucune popin n'est ouverte).
    Sélection multiple (Ctrl/Cmd+clic, Maj+clic) tenue par `msgSelection` (`internal/ui/selection.go`),
    pas par `widget.List` (sélection simple) : les lignes reçoivent les clics et lisent les touches
-   (`desktop.Driver.CurrentKeyModifiers`). Déplacer : bouton « Déplacer… » ou glisser-déposer sur un dossier
+   (`desktop.Driver.CurrentKeyModifiers`). Déplacer : glisser-déposer sur un dossier
    de l'arbre (`message_drag.go` ; une ligne sélectionnée emporte la sélection ; vers la corbeille : `Trash` ;
    un dossier replié survolé 2 s se déplie, par minuteur : le glisser n'envoie rien quand la souris est immobile).
    Tant qu'un message a une action `pending`/`sending`, la lecture ne le recrée, ne le modifie ni ne le supprime.
@@ -295,6 +295,9 @@ et la placer dans `testdata/`.
   et l'UI le signale. Couvrir le reste demanderait `golang.org/x/text` (demander avant).
 - Ouverture d'un message (`Session.OpenMessage`) : .eml local, sinon téléchargé à la demande et conservé
   chiffré. Un .eml altéré renvoie une erreur (jamais de contenu partiel affiché sans le dire).
+- Bouton « Source » (un seul message sélectionné) : `.eml` brut dans une fenêtre à part (`screen_source.go`,
+  `widget.TextGrid` avec `Scroll` activé, lignes préparées hors du thread UI), limité au premier Mio
+  (`Session.MessageSource`), bouton « Copier ».
 - Les pièces jointes ne sont jamais ouvertes automatiquement : seulement « Enregistrer… », déchiffrées
   et décodées vers le fichier choisi ; nom proposé nettoyé (`safeFilename` : pas de chemin).
 - Tests et fixtures : uniquement des données fictives (`alice@example.test`), jamais de vraies adresses.
@@ -326,6 +329,8 @@ et la placer dans `testdata/`.
 - Un élément de `widget.List`/`widget.Tree` qui gère le clic droit reçoit aussi le clic gauche (le pilote choisit
   l'objet le plus haut qui gère l'un ou l'autre) : lui donner un `Tapped` qui sélectionne, sinon le clic est perdu.
   Le pilote de test ne se comporte pas ainsi : `test.TapCanvas` atteint la ligne de la liste et ne montre pas le défaut.
+- `widget.NewTextGrid()` ne défile pas par défaut (`Scroll = ScrollNone` depuis 2.6) : son contenu déborde
+  sur les voisins ; mettre `grid.Scroll = fyne.ScrollBoth`.
 - Pas de tooltip natif : utiliser `TooltipButton` (`internal/ui/tooltip.go`).
 - Pas de drag'n'drop entre widgets : `fyne.Draggable` + fantôme dans la couche `overlay` + test de la cible
   à la position absolue du pointeur (`internal/ui/dnd.go` pour la démo, `message_drag.go` pour les messages).
