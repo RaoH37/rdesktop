@@ -130,6 +130,12 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
    en premier (`account.FolderSort`, préférence locale `sort:<id dossier>` d'account.db, jamais envoyée au serveur) ;
    appliqué en mémoire après déchiffrement par `Session.Headers` (`account.SortHeaders`) ; « je » = l'adresse du
    compte seulement (pas encore les alias ni les identités de `GetInfoRequest`). Pas de tri sur Cc (voir ci-dessous).
+   Recherche (section « Recherche » sous l'arbre ; bouton « + » du titre → popin `screen_search.go`) : **locale, sans le serveur** (Carbonio a
+   retiré les recherches enregistrées) ; en mémoire après déchiffrement (`Session.Search` → `sync.SearchHeaders` :
+   champs en clair filtrés avant de déchiffrer ; casse et accents courants ignorés ; en-têtes seulement, pas le contenu
+   des .eml) ; tous les dossiers hors corbeille et spam par défaut. Recherches enregistrées : table `saved_searches`
+   (nom et critères chiffrés, aad `search:<id>:name|criteria`), `Session.SaveSearch`/`DeleteSearch`, jamais en file
+   d'envoi. La popin est gardée entre deux ouvertures (Fermer ne vide pas le formulaire) ; Entrée dans un champ : Rechercher.
 3. Le moteur de sync (`internal/sync`, lancé par `Session.StartSync`, une passe toutes les N min,
    1 min après une erreur, ou sur `Session.SyncNow`) ; N = préférence `sync_interval` du compte
    (5 par défaut, 1 à 1440, Fichier > « Propriétés du compte… », `Session.SetSyncInterval`,

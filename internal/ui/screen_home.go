@@ -39,19 +39,24 @@ type homeScreen struct {
 	tags        []appsync.Tag     // triés par nom (sortTags)
 	tagColors   map[string]string // couleur par ID de tag (fond des messages tagués)
 	tagList     *widget.List
-	ov          *overlay          // couche du fantôme de glisser-déposer
-	folderRows  []*folderRow      // lignes créées par l'arbre (cibles du glisser-déposer)
-	drag        *messageDrag      // glisser d'un message en cours, sinon nil
-	dropID      string            // dossier surligné pendant le glisser
-	folderID    string            // dossier affiché ("" pendant la vue d'un tag)
-	tagID       string            // tag affiché (clic sur un tag), "" : vue d'un dossier
-	syncing     string            // dossier en cours de synchronisation (indicateur dans l'arbre)
-	reader      fyne.CanvasObject // lecture d'un message (colonne de droite)
-	info        *folderInfo       // vue d'un dossier (double-clic), à la place de reader
-	selectNext  string            // dossier à sélectionner dès qu'il apparaît (tout juste créé)
-	sel         msgSelection      // messages sélectionnés (clic, Ctrl+clic, Maj+clic)
-	loadGen     int               // ignore les chargements dépassés
-	asking      bool              // dialogue de nouveau mot de passe ouvert
+	searches    []appsync.SavedSearch // recherches enregistrées, triées par nom
+	searchList  *widget.List          // section « Recherche » (ligne 0 : lien du formulaire)
+	searchForm  *searchForm           // popin de recherche, gardée entre deux ouvertures
+	search      *appsync.Criteria     // recherche affichée, nil : vue d'un dossier ou d'un tag
+	searchID    string                // recherche enregistrée affichée ("" : non enregistrée)
+	ov          *overlay              // couche du fantôme de glisser-déposer
+	folderRows  []*folderRow          // lignes créées par l'arbre (cibles du glisser-déposer)
+	drag        *messageDrag          // glisser d'un message en cours, sinon nil
+	dropID      string                // dossier surligné pendant le glisser
+	folderID    string                // dossier affiché ("" pendant la vue d'un tag ou d'une recherche)
+	tagID       string                // tag affiché (clic sur un tag), "" : vue d'un dossier
+	syncing     string                // dossier en cours de synchronisation (indicateur dans l'arbre)
+	reader      fyne.CanvasObject     // lecture d'un message (colonne de droite)
+	info        *folderInfo           // vue d'un dossier (double-clic), à la place de reader
+	selectNext  string                // dossier à sélectionner dès qu'il apparaît (tout juste créé)
+	sel         msgSelection          // messages sélectionnés (clic, Ctrl+clic, Maj+clic)
+	loadGen     int                   // ignore les chargements dépassés
+	asking      bool                  // dialogue de nouveau mot de passe ouvert
 	// keepIndex ≥ 0 : après une action, position à resélectionner si le
 	// message a quitté la liste (déplacé, supprimé).
 	keepIndex int
@@ -61,6 +66,7 @@ func (c *controller) showHome() { c.buildHome() }
 
 func (c *controller) buildHome() *homeScreen {
 	h := &homeScreen{c: c, sess: c.sess, folders: newFolderTree(nil), keepIndex: -1}
+	h.ov = newOverlay() // couche du glisser-déposer et des infobulles
 
 	// Synchroniser, Propriétés, Diagnostic… et Changer de compte : menu
 	// Fichier (updateMenu). Pas de ligne d'état : écran minimal.
@@ -114,19 +120,19 @@ func (c *controller) buildHome() *homeScreen {
 		container.NewStack(h.reader, h.info.root))
 	right.Offset = 0.42
 	// Colonne des dossiers : le compte dans un bloc à part (pas un nœud de
-	// l'arbre), l'arbre des dossiers, puis la section des tags.
+	// l'arbre), l'arbre des dossiers, puis les sections des recherches et des tags.
 	account := newSectionHeader(theme.AccountIcon(), h.sess.Account.Email, func(pos fyne.Position) {
 		menu := fyne.NewMenu("", fyne.NewMenuItem("Ajouter un dossier…", func() { h.askSubfolder(userRootID) }))
 		widget.ShowPopUpMenuAtPosition(menu, c.win.Canvas(), pos)
 	})
-	tree := container.NewVSplit(h.tree, h.newTagSection())
-	tree.Offset = 0.72
+	sections := container.NewVSplit(h.newSearchSection(), h.newTagSection())
+	tree := container.NewVSplit(h.tree, sections)
+	tree.Offset = 0.6
 	folders := container.NewBorder(container.NewVBox(account, widget.NewSeparator()), nil, nil, nil, tree)
 	split := container.NewHSplit(folders, right)
 	split.Offset = 0.18
 
 	h.top = container.NewVBox(h.debugBanner)
-	h.ov = newOverlay()
 	h.root = container.NewStack(container.NewBorder(h.top, nil, nil, nil, split), h.ov.layer)
 	c.showScreen(h.root, h)
 	h.showDebugBanner()
@@ -357,6 +363,7 @@ func (h *homeScreen) showStatus(st appsync.Status) {
 func (h *homeScreen) reload() {
 	sess := h.sess
 	h.reloadTags()
+	h.reloadSearches()
 	background(30*time.Second, sess.Folders, func(folders []appsync.Folder, err error) {
 		if h.c.sess != sess {
 			return
@@ -380,7 +387,7 @@ func (h *homeScreen) reload() {
 		if h.info.root.Visible() && !h.info.show(h.info.folderID) {
 			h.showReader() // dossier disparu
 		}
-		if _, ok := h.folders.byID[h.folderID]; ok || h.tagID != "" {
+		if _, ok := h.folders.byID[h.folderID]; ok || h.tagID != "" || h.search != nil {
 			h.loadHeaders() // tag disparu : voir reloadTags
 			return
 		}
@@ -428,6 +435,7 @@ func (h *homeScreen) openFolder(id widget.TreeNodeID) {
 		h.tagID = ""
 		h.tagList.UnselectAll()
 	}
+	h.leaveSearch()
 	h.folderID, h.keepIndex = id, -1
 	h.sel.only("")
 	h.preview.clear()
@@ -442,6 +450,7 @@ func (h *homeScreen) openTag(id string) {
 		return
 	}
 	h.tree.UnselectAll()
+	h.leaveSearch()
 	h.folderID, h.tagID, h.keepIndex = "", id, -1
 	h.sel.only("")
 	h.showReader()
@@ -453,9 +462,12 @@ func (h *homeScreen) openTag(id string) {
 // loadHeaders lit les messages du dossier ou du tag affiché.
 func (h *homeScreen) loadHeaders() {
 	h.loadGen++
-	gen, sess, folderID, tagID := h.loadGen, h.sess, h.folderID, h.tagID
+	gen, sess, folderID, tagID, search := h.loadGen, h.sess, h.folderID, h.tagID, h.search
 	background(30*time.Second,
 		func(ctx context.Context) ([]appsync.Header, error) {
+			if search != nil {
+				return sess.Search(ctx, *search)
+			}
 			if tagID != "" {
 				return sess.TagHeaders(ctx, tagID)
 			}
@@ -480,6 +492,9 @@ func (h *homeScreen) showHeaders(hs []appsync.Header) {
 		h.empty.Hide()
 	case len(h.folders.byID) == 0:
 		h.empty.SetText("Synchronisation en cours…")
+		h.empty.Show()
+	case h.search != nil:
+		h.empty.SetText("Aucun message trouvé")
 		h.empty.Show()
 	case h.tagID != "":
 		h.empty.SetText("Aucun message avec ce tag")

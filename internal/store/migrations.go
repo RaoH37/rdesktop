@@ -174,6 +174,20 @@ UPDATE folders SET synced_modseq = 0;`,
 -- NULL quand la révision du message change.
 ALTER TABLE messages ADD COLUMN cc BLOB;`,
 	},
+	{
+		version: 9,
+		name:    "saved_searches",
+		sql: `
+-- Recherches enregistrées dans le logiciel (jamais envoyées au serveur).
+-- name et criteria sont chiffrés (voir sync.sealSavedSearch) ; created (ms)
+-- ne sert qu'à départager deux noms identiques.
+CREATE TABLE saved_searches (
+	id       TEXT PRIMARY KEY,
+	name     BLOB NOT NULL,
+	criteria BLOB NOT NULL,
+	created  INTEGER NOT NULL
+);`,
+	},
 }
 
 // migrate applique dans l'ordre les migrations pas encore enregistrées dans

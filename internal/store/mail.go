@@ -254,6 +254,12 @@ func (m *Mailbox) ListMessages(ctx context.Context, folderID string) ([]Message,
 	return m.queryMessages(ctx, `WHERE folder_id = ? ORDER BY date DESC, id`, folderID)
 }
 
+// ListAllMessages renvoie tous les messages de la boîte, du plus récent au
+// plus ancien (recherche en mémoire, après déchiffrement).
+func (m *Mailbox) ListAllMessages(ctx context.Context) ([]Message, error) {
+	return m.queryMessages(ctx, `ORDER BY date DESC, id`)
+}
+
 // ListTaggedMessages renvoie les messages qui portent le tag tagID (colonne
 // tags : ID séparés par des virgules), hors des dossiers exclude, du plus
 // récent au plus ancien.

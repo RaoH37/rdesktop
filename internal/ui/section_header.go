@@ -10,12 +10,14 @@ import (
 
 // sectionHeader : bloc de titre de la colonne des dossiers (compte connecté
 // en tête, puis « Tags »). Ce n'est pas un nœud de l'arbre : pas de dépliage.
-// Clic droit : onMenu, à la position du clic.
+// Clic droit : onMenu, à la position du clic. action : élément facultatif
+// ferré à droite (bouton « + » de la section « Recherche »).
 type sectionHeader struct {
 	widget.BaseWidget
 	icon   fyne.Resource
 	name   *widget.Label
 	onMenu func(pos fyne.Position)
+	action fyne.CanvasObject
 }
 
 func newSectionHeader(icon fyne.Resource, text string, onMenu func(pos fyne.Position)) *sectionHeader {
@@ -23,6 +25,12 @@ func newSectionHeader(icon fyne.Resource, text string, onMenu func(pos fyne.Posi
 		name: widget.NewLabelWithStyle(text, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})}
 	a.name.Truncation = fyne.TextTruncateEllipsis
 	a.ExtendBaseWidget(a)
+	return a
+}
+
+// withAction ajoute obj à droite du titre ; à appeler avant le premier affichage.
+func (a *sectionHeader) withAction(obj fyne.CanvasObject) *sectionHeader {
+	a.action = obj
 	return a
 }
 
@@ -35,7 +43,7 @@ func (a *sectionHeader) TappedSecondary(ev *fyne.PointEvent) {
 func (a *sectionHeader) CreateRenderer() fyne.WidgetRenderer {
 	bg := canvas.NewRectangle(theme.Color(theme.ColorNameButton))
 	bg.CornerRadius = theme.InputRadiusSize()
-	row := container.NewBorder(nil, nil, widget.NewIcon(a.icon), nil, a.name)
+	row := container.NewBorder(nil, nil, widget.NewIcon(a.icon), a.action, a.name)
 	return &sectionHeaderRenderer{WidgetRenderer: widget.NewSimpleRenderer(container.NewStack(bg, container.NewPadded(row))), bg: bg}
 }
 
