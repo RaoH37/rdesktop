@@ -406,7 +406,7 @@ func (h *homeScreen) reloadTags() {
 	sess := h.sess
 	background(10*time.Second, sess.Tags, func(tags []appsync.Tag, err error) {
 		if h.c.sess != sess || err != nil {
-			return // erreur de déchiffrement : déjà signalée par la lecture des dossiers
+			return // erreur de lecture : déjà signalée par la lecture des dossiers
 		}
 		sortTags(tags)
 		h.tags = tags

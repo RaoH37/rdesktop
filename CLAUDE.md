@@ -22,8 +22,11 @@ Paquets Ubuntu pour compiler : `gcc libgl1-mesa-dev libxcursor-dev libxrandr-dev
 
 - **Pas de WebView ni de navigateur embarqué.** Toute l'UI est en Fyne.
 - **Binaire autonome** : aucune DLL ni .so à installer chez l'utilisateur.
-  SQLite = `modernc.org/sqlite` (pur Go) ; **jamais** `mattn/go-sqlite3`.
-- **Dépendances** : seules `fyne.io/fyne/v2`, `modernc.org/sqlite` et `github.com/RaoH37/gosoap/v2` sont autorisées.
+  SQLite = `github.com/ncruces/go-sqlite3` (SQLite traduit en Go, sans cgo, chiffrement du fichier par sa VFS
+  `adiantum`) ; **jamais** un pilote cgo (`mattn/go-sqlite3`, SQLCipher…).
+- **Dépendances** : seules `fyne.io/fyne/v2`, `github.com/ncruces/go-sqlite3` et `github.com/RaoH37/gosoap/v2`
+  sont autorisées (plus les dépendances qu'elles tirent : `ncruces/go-sqlite3-wasm`, `ncruces/julianday`,
+  `lukechampine.com/adiantum`, `golang.org/x/crypto`, `x/sys`… validées par l'utilisateur).
   **Demander avant d'en ajouter une**, même petite, même `golang.org/x/...`.
   Expliquer pourquoi la stdlib ne suffit pas.
 - **Synchronisation en pur SOAP + REST** : pas d'IMAP. **Pas d'appels du mode conversation**
@@ -38,13 +41,13 @@ Paquets Ubuntu pour compiler : `gcc libgl1-mesa-dev libxcursor-dev libxrandr-dev
 
 ```
 cmd/rdesktop/      point d'entrée : ouvre account.Service, lance l'UI
-internal/vault/    chiffrement : KDF, DEK, Seal/Open, fichiers chiffrés par blocs
-internal/store/    SQLite : app.db (comptes) et account.db (un par compte) ; seul package qui parle SQL ;
-                   stocke des octets déjà chiffrés, ne chiffre rien lui-même
+internal/vault/    chiffrement : KDF, DEK, clé de la base du compte (DatabaseKey), fichiers chiffrés par blocs
+internal/store/    SQLite : app.db (comptes, en clair) et account.db (un par compte, fichier chiffré par la clé
+                   reçue) ; seul package qui parle SQL
 internal/carbonio/ adaptateur au-dessus de gosoap : seul package qui importe gosoap ;
                    traduit les fautes SOAP en erreurs de l'appli (ErrBadCredentials, ErrUnreachable…)
 internal/account/  orchestration : création, déverrouillage, connexion, changement de mot de passe, suppression
-internal/sync/     moteur de synchronisation (envoi des actions, puis lecture) ; chiffre les en-têtes et les .eml (codec.go),
+internal/sync/     moteur de synchronisation (envoi des actions, puis lecture) ; chiffre les .eml, convertit les en-têtes (codec.go),
                    les relit pour l'UI ; package nommé "sync" : l'importer avec un alias (appsync)
 internal/message/  lecture d'un .eml (MIME, stdlib uniquement) : en-têtes, texte, pièces jointes
 internal/ui/       Fyne uniquement ; ne fait jamais d'appel réseau ni de SQL
@@ -64,7 +67,8 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
   app.db                           comptes : email, URL SOAP, dossier des mails, paramètres KDF, DEK chiffrée ;
                                    préférences d'interface en clair (ui_theme, ui_font, ui_text_size)
   rdesktop.log, rdesktop.log.1     journal (5 Mio puis génération suivante) ; crash.log : piles des plantages
-  accounts/<id>/account.db         base du compte (préférences, secrets, sync_queue, sync_state…)
+  accounts/<id>/account.db         base du compte, fichier chiffré (préférences, sync_queue, dossiers, messages,
+                                   index plein texte, tags, recherches)
   accounts/<id>/soap-debug.log     trace SOAP, seulement en mode debug du compte (données personnelles en clair)
   accounts/<id>/mail/              .eml chiffrés (ou <dossier choisi par l'utilisateur>/<id>)
 ```
@@ -81,13 +85,19 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
   PBKDF2-SHA256 (600 000 itérations) → KEK → déchiffre la DEK du compte. Ça permet d'ouvrir hors ligne.
   Le mot de passe reste en mémoire dans `account.Session` pour se reconnecter.
   Pas de trousseau système.
-- Tout ce qui est sensible est chiffré par la DEK :
-  - `.eml` : `vault.NewWriter`/`NewReader`, AES-GCM par blocs de 64 Kio, une clé HKDF par fichier ;
-  - en base : métadonnées (objet, expéditeur, extrait, noms de dossiers), tokens.
-    `vault.Seal`/`Open` avec un **aad qui identifie la valeur** (`"message:<id>:subject"`).
-- En clair seulement : ce qui sert à trier ou filtrer (dates, drapeaux, ID de dossier, tailles),
-  et dans app.db l'email et l'URL (affichés avant déverrouillage).
-- **Pas de FTS5** (il exigerait du clair). La recherche se fait en mémoire après déchiffrement.
+- **On chiffre les fichiers, pas les colonnes** :
+  - `account.db` : **un fichier par compte, chiffré en entier** (pages et journal WAL) par la VFS `adiantum`
+    de ncruces/go-sqlite3, clé `vault.DatabaseKey()` = HKDF(DEK, `"rdesktop/account.db"`) passée en
+    `PRAGMA hexkey` (`store.OpenMailbox(path, key)`). À l'intérieur, tout est en clair : requêtes SQL et
+    index plein texte FTS5 pour la recherche. Mauvaise clé : `store.ErrWrongKey`.
+    Limites d'Adiantum (connues, acceptées) : chiffrement déterministe par bloc, pas de détection
+    d'altération ; les fichiers temporaires restent en mémoire (`temp_store = memory`).
+  - `.eml` : `vault.NewWriter`/`NewReader`, AES-GCM par blocs de 64 Kio, une clé HKDF par fichier,
+    lié au message par l'aad `eml:<id>`.
+  - `app.db` reste en clair : email, URL, paramètres KDF, DEK enveloppée, préférences d'interface
+    (affichés avant déverrouillage).
+- Une base de compte en clair (format d'avant cette refonte) est supprimée et recréée au déverrouillage
+  (`store.IsPlaintextDB`, `store.RemoveDB`) ; la synchronisation la remplit de nouveau.
 - Mot de passe changé sur le serveur :
   - compte ouvert avec l'ancien → `Session.UpdatePassword(nouveau)` ;
   - nouveau tapé au lancement → `Service.Rekey(ancien, nouveau)`.
@@ -114,7 +124,7 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
    Tant qu'un message a une action `pending`/`sending`, la lecture ne le recrée, ne le modifie ni ne le supprime.
    Couleur d'un dossier (`Session.SetFolderColor`, vue du dossier ouverte par double-clic) : même principe
    (`store.QueueFolderColor`, entité `folder`, une seule action en attente par dossier) ; la couleur n'est pas
-   copiée dans la file : l'envoi relit `folders.color` (chiffrée) ; tant qu'elle est en attente, la lecture la garde.
+   copiée dans la file : l'envoi relit `folders.color` ; tant qu'elle est en attente, la lecture la garde.
    **Exception, en ligne seulement** : création d'un sous-dossier (clic droit sur un dossier, `Session.CreateFolder`
    → `Engine.CreateFolder`, `CreateFolderRequest`) ; pas d'ID provisoire hors ligne, le dossier est inséré en base
    dès la réponse du serveur (`store.UpsertFolder`). Hors ligne : `account.ErrNeedsServer`.
@@ -128,13 +138,16 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
    (`Session.TagHeaders` → `store.ListTaggedMessages`, ID de tags en clair dans `messages.tags`).
    Paramétrage de tri d'un dossier (vue du dossier) : date (récents/anciens d'abord), non lus et « je suis dans À »
    en premier (`account.FolderSort`, préférence locale `sort:<id dossier>` d'account.db, jamais envoyée au serveur) ;
-   appliqué en mémoire après déchiffrement par `Session.Headers` (`account.SortHeaders`) ; « je » = l'adresse du
+   appliqué en mémoire après lecture par `Session.Headers` (`account.SortHeaders`) ; « je » = l'adresse du
    compte seulement (pas encore les alias ni les identités de `GetInfoRequest`). Pas de tri sur Cc (voir ci-dessous).
    Recherche (section « Recherche » sous l'arbre ; bouton « + » du titre → popin `screen_search.go`) : **locale, sans le serveur** (Carbonio a
-   retiré les recherches enregistrées) ; en mémoire après déchiffrement (`Session.Search` → `sync.SearchHeaders` :
-   champs en clair filtrés avant de déchiffrer ; casse et accents courants ignorés ; en-têtes seulement, pas le contenu
-   des .eml) ; tous les dossiers hors corbeille et spam par défaut. Recherches enregistrées : table `saved_searches`
-   (nom et critères chiffrés, aad `search:<id>:name|criteria`), `Session.SaveSearch`/`DeleteSearch`, jamais en file
+   retiré les recherches enregistrées) ; une requête SQL (`Session.Search` → `sync.SearchHeaders` →
+   `Criteria.Query` → `store.SearchMessages`) : textes par l'index FTS5 `messages_fts` (objet, expéditeur,
+   destinataires dont Cc lus dans le .eml, extrait ; casse et accents ignorés ; chaque mot cherché en début de mot,
+   `"mot"*`, jamais interprété comme syntaxe FTS5), filtres par colonnes (dossiers, tag, dates, drapeaux) ;
+   en-têtes seulement, pas le contenu des .eml (plein texte des .eml et pièces jointes : plus tard) ;
+   tous les dossiers hors corbeille et spam par défaut. Recherches enregistrées : table `saved_searches`
+   (critères en JSON), `Session.SaveSearch`/`DeleteSearch`, jamais en file
    d'envoi. La popin est gardée entre deux ouvertures (Fermer ne vide pas le formulaire) ; Entrée dans un champ : Rechercher.
 3. Le moteur de sync (`internal/sync`, lancé par `Session.StartSync`, une passe toutes les N min,
    1 min après une erreur, ou sur `Session.SyncNow`) ; N = préférence `sync_interval` du compte
@@ -148,7 +161,7 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
      `nei` (ID introuvables) dans la réponse = `ErrNotFound` ; une suppression déjà faite compte comme réussie.
    - **fait (lecture)**, sans `SyncRequest` — détail en tête de `internal/sync/engine.go` :
      - `GetFolderRequest` remplace la liste locale des dossiers (table `folders`),
-       puis `GetTagRequest` celle des tags (table `tags`, nom et couleur chiffrés) ;
+       puis `GetTagRequest` celle des tags (table `tags`) ;
      - dossiers dont `i4ms` ≠ `synced_modseq` ou dont le nombre local ≠ `n` :
        `SearchRequest` `inid:"<id>" modseq:>N` (mode MODSEQ ; parcours complet la première fois) ;
      - **ensuite seulement** (sinon un déplacement passe pour une suppression) : si le nombre local ≠ `n`,
@@ -157,7 +170,7 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
      - destinataires : sans `fetch`, la recherche ne renvoie que l'expéditeur ; `fetch=all` + `max=1` ajoute « À »
        (adresses `e`, repli sur l'en-tête brut `_attrs`). **Carbonio ne renvoie jamais Cc dans une recherche**
        (`GetMsgRequest` le donne, non utilisé : un appel par message) : Cc lus dans le `.eml` à son téléchargement
-       (et une fois pour les `.eml` déjà présents), colonne `messages.cc` chiffrée, que la lecture des en-têtes ne
+       (et une fois pour les `.eml` déjà présents), colonne `messages.cc` (JSON), que la lecture des en-têtes ne
        touche pas (remise à NULL si la révision change) ;
      - `.eml` des `body_days` derniers jours : REST en flux → fichier temporaire chiffré → renommage ;
      - token refusé (`carbonio.ErrAuthExpired`) : reconnexion avec le mot de passe en mémoire, un seul nouvel essai ;
@@ -245,7 +258,7 @@ et la placer dans `testdata/`.
 ## Sécurité et vie privée
 
 - Le mot de passe n'est jamais stocké (voir « Chiffrement »).
-  Les tokens qu'il faut conserver vont dans la table `secrets` d'account.db, chiffrés par la DEK.
+  Aucun token n'est conservé sur disque pour l'instant ; s'il le fallait : dans account.db (chiffrée), jamais app.db.
 - Ne jamais logguer : tokens, mots de passe, adresses, sujets, contenus de messages.
   **Journal** (`internal/applog`) : métadonnées seulement (étapes, durées, compteurs, ID local du compte,
   ID d'éléments du serveur, codes de faute). Une erreur se journalise **toujours** par `applog.Err(err)`
@@ -289,7 +302,14 @@ et la placer dans `testdata/`.
 - Requêtes paramétrées uniquement (`?`), jamais de concaténation SQL.
 - Les fonctions prennent un `context.Context`.
 - Écritures multiples = une transaction.
-- FTS5 est disponible (testé) mais **non utilisé** : les métadonnées sont chiffrées.
+- account.db a été reprise de zéro au passage au fichier chiffré (migration 1 `init_chiffree`) ;
+  la règle ci-dessus s'applique de nouveau à partir de là.
+- FTS5 : table `messages_fts` sans contenu (`content=''`, `contentless_delete=1`), rowid = `messages.num`
+  (clé entière stable ; `messages.id` est l'ID texte du serveur), tenue à jour par des déclencheurs SQL ;
+  pour expéditeur et destinataires (JSON), seules les valeurs sont indexées (`json_tree`).
+- ncruces/go-sqlite3 : dans `driver.Open(dsn, init, close)`, **le second rappel est appelé à la fermeture**,
+  pas à l'ouverture : tout (pragmas, `fts5.Register`) va dans le premier. `PRAGMA hexkey` doit être la
+  première instruction d'une connexion chiffrée (`store.openDB`).
 
 ### Fyne (v2.8) : pièges déjà rencontrés
 

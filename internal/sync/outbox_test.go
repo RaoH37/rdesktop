@@ -271,7 +271,7 @@ func TestFolderColorAction(t *testing.T) {
 	ctx := context.Background()
 
 	colors := func() map[string]Folder {
-		fs, err := LoadFolders(ctx, f.engine.Mailbox, f.engine.Vault)
+		fs, err := LoadFolders(ctx, f.engine.Mailbox)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -287,14 +287,14 @@ func TestFolderColorAction(t *testing.T) {
 
 	// Deux changements avant l'envoi : un seul envoi, de la dernière couleur.
 	for _, c := range []string{"3", "#00AA00"} {
-		if ok, err := QueueFolderColor(ctx, f.engine.Mailbox, f.engine.Vault, "10", c, now); err != nil || !ok {
+		if ok, err := QueueFolderColor(ctx, f.engine.Mailbox, "10", c, now); err != nil || !ok {
 			t.Fatalf("QueueFolderColor : %v %v", ok, err)
 		}
 	}
 	if got := colors()["10"].Color; got != "#00AA00" {
 		t.Fatalf("couleur locale = %q", got)
 	}
-	if ok, _ := QueueFolderColor(ctx, f.engine.Mailbox, f.engine.Vault, "999", "3", now); ok {
+	if ok, _ := QueueFolderColor(ctx, f.engine.Mailbox, "999", "3", now); ok {
 		t.Fatal("dossier absent accepté")
 	}
 
@@ -316,7 +316,7 @@ func TestFolderColorPendingThenRejected(t *testing.T) {
 	f.run(t)
 	ctx := context.Background()
 	color := func() string {
-		fs, _ := LoadFolders(ctx, f.engine.Mailbox, f.engine.Vault)
+		fs, _ := LoadFolders(ctx, f.engine.Mailbox)
 		for _, x := range fs {
 			if x.ID == "10" {
 				return x.Color
@@ -325,7 +325,7 @@ func TestFolderColorPendingThenRejected(t *testing.T) {
 		return "?"
 	}
 
-	QueueFolderColor(ctx, f.engine.Mailbox, f.engine.Vault, "10", "1", now)
+	QueueFolderColor(ctx, f.engine.Mailbox, "10", "1", now)
 	f.srv.actionErr = map[string]error{"10": &carbonio.ServerError{Code: "service.FAILURE"}}
 	if res := f.run(t); res.Sent != 0 || res.Pending != 1 {
 		t.Fatalf("faute passagère : %+v", res)
@@ -346,7 +346,7 @@ func TestFolderColorPendingThenRejected(t *testing.T) {
 
 func (f *fixture) tags(t *testing.T) map[string]Tag {
 	t.Helper()
-	tags, err := LoadTags(context.Background(), f.engine.Mailbox, f.engine.Vault)
+	tags, err := LoadTags(context.Background(), f.engine.Mailbox)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,11 +365,11 @@ func TestTagActions(t *testing.T) {
 	f.srv.tags["65"] = &carbonio.Tag{ID: "65", Name: "Perso"}
 	f.run(t)
 	ctx := context.Background()
-	mb, v := f.engine.Mailbox, f.engine.Vault
+	mb := f.engine.Mailbox
 
 	n1, n2, c := "Urgent", "Très urgent", "#00AA00"
 	for _, step := range []struct{ name, color *string }{{&n1, nil}, {&n2, &c}} {
-		if ok, err := QueueTagUpdate(ctx, mb, v, "64", step.name, step.color, now); !ok || err != nil {
+		if ok, err := QueueTagUpdate(ctx, mb, "64", step.name, step.color, now); !ok || err != nil {
 			t.Fatalf("QueueTagUpdate : %v %v", ok, err)
 		}
 	}
@@ -409,10 +409,10 @@ func TestTagActionPendingThenRejected(t *testing.T) {
 	f.srv.tags["65"] = &carbonio.Tag{ID: "65", Name: "Perso"}
 	f.run(t)
 	ctx := context.Background()
-	mb, v := f.engine.Mailbox, f.engine.Vault
+	mb := f.engine.Mailbox
 
 	name := "perso" // déjà pris (sans tenir compte de la casse) : refusé
-	QueueTagUpdate(ctx, mb, v, "64", &name, nil, now)
+	QueueTagUpdate(ctx, mb, "64", &name, nil, now)
 	QueueTagDelete(ctx, mb, "65", now)
 	f.srv.actionErr = map[string]error{
 		"64": &carbonio.ServerError{Code: "service.FAILURE"},

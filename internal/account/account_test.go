@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/RaoH37/rdesktop/internal/carbonio"
+	"github.com/RaoH37/rdesktop/internal/store"
 )
 
 // fakeAuth simule le serveur : un mot de passe valide par email, ou hors ligne.
@@ -142,7 +143,6 @@ func TestCreateAndUnlock(t *testing.T) {
 	if v, _, _ := sess.Mailbox.GetPref(ctx, PrefBodyDays); v != strconv.Itoa(15) {
 		t.Fatalf("body_days = %q", v)
 	}
-	sealed := sess.Vault.SealString("secret", "ctx")
 	id := sess.Account.ID
 	sess.Close()
 
@@ -160,8 +160,8 @@ func TestCreateAndUnlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer sess2.Close()
-	if got, _ := sess2.Vault.OpenString(sealed, "ctx"); got != "secret" {
-		t.Fatal("la DEK doit être la même")
+	if v, _, _ := sess2.Mailbox.GetPref(ctx, PrefBodyDays); v != "15" {
+		t.Fatalf("base relue après déverrouillage : body_days = %q", v)
 	}
 	if err := sess2.Connect(ctx); !errors.Is(err, carbonio.ErrUnreachable) || sess2.Online() {
 		t.Fatalf("Connect hors ligne : err = %v, online = %v", err, sess2.Online())
@@ -288,5 +288,37 @@ func TestAppPref(t *testing.T) {
 	}
 	if v, _ := s.AppPref(ctx, "ui_theme"); v != "light" {
 		t.Fatalf("lue : %q", v)
+	}
+}
+
+// Base de compte en clair (format d'avant le chiffrement du fichier entier) :
+// supprimée et recréée, chiffrée, au déverrouillage.
+func TestPlaintextMailboxRecreated(t *testing.T) {
+	s, _ := newService(t)
+	ctx := context.Background()
+	sess := create(t, s, alice)
+	id := sess.Account.ID
+	sess.Close()
+
+	path := filepath.Join(s.Root(), "accounts", id, "account.db")
+	if err := store.RemoveDB(path); err != nil {
+		t.Fatal(err)
+	}
+	old, err := store.OpenApp(path) // une base SQLite en clair quelconque
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+
+	sess2, err := s.Unlock(ctx, id, "pw1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess2.Close()
+	if store.IsPlaintextDB(path) {
+		t.Fatal("base toujours en clair")
+	}
+	if _, err := sess2.Folders(ctx); err != nil {
+		t.Fatalf("nouvelle base : %v", err)
 	}
 }

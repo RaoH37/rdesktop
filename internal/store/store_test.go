@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ func TestMigrationsAreIdempotent(t *testing.T) {
 	for name, tc := range map[string]struct {
 		open   func(string) (interface{ Close() error }, error)
 		list   []migration
+		key    []byte
 		tables []string
 	}{
 		"app": {
@@ -22,9 +24,10 @@ func TestMigrationsAreIdempotent(t *testing.T) {
 			tables: []string{"preferences", "accounts"},
 		},
 		"mailbox": {
-			open:   func(p string) (interface{ Close() error }, error) { return OpenMailbox(p) },
+			open:   func(p string) (interface{ Close() error }, error) { return OpenMailbox(p, testKey) },
 			list:   accountMigrations,
-			tables: []string{"preferences", "secrets", "sync_queue", "sync_state"},
+			key:    testKey,
+			tables: []string{"preferences", "sync_queue", "folders", "messages", "messages_fts", "tags", "saved_searches"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -35,7 +38,7 @@ func TestMigrationsAreIdempotent(t *testing.T) {
 			}
 			first.Close()
 
-			d, err := openDB(path, tc.list) // seconde ouverture : rien à réappliquer
+			d, err := openDB(path, tc.key, tc.list) // seconde ouverture : rien à réappliquer
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -127,42 +130,83 @@ func TestAccounts(t *testing.T) {
 	}
 }
 
-func TestSecrets(t *testing.T) {
+// testKey : clé des bases de compte dans les tests.
+var testKey = bytes.Repeat([]byte{7}, KeySize)
+
+// TestMailboxEncrypted : le fichier de la base d'un compte (et son journal
+// WAL, base ouverte) ne contient rien en clair ; une autre clé ne l'ouvre pas.
+func TestMailboxEncrypted(t *testing.T) {
 	ctx := context.Background()
-	m, err := OpenMailbox(filepath.Join(t.TempDir(), "account.db"))
+	dir := t.TempDir()
+	path := filepath.Join(dir, "account.db")
+	m, err := OpenMailbox(path, testKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.UpsertMessages(ctx, []Message{{ID: "1", FolderID: "2", Date: 1,
+		Subject: "marqueur-objet", Sender: `{"e":"alice@example.test"}`, Fragment: "marqueur-extrait"}}); err != nil {
+		t.Fatal(err)
+	}
+	leaks := func(when string) {
+		t.Helper()
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			raw, _ := os.ReadFile(filepath.Join(dir, e.Name()))
+			for _, w := range []string{"marqueur", "alice@example.test", "SQLite format"} {
+				if bytes.Contains(raw, []byte(w)) {
+					t.Errorf("%s : %q en clair dans %s", when, w, e.Name())
+				}
+			}
+		}
+	}
+	leaks("base ouverte")
+	m.Close()
+	leaks("base fermée")
+	if IsPlaintextDB(path) {
+		t.Fatal("base chiffrée vue comme en clair")
+	}
+
+	other := bytes.Repeat([]byte{8}, KeySize)
+	if _, err := OpenMailbox(path, other); !errors.Is(err, ErrWrongKey) {
+		t.Fatalf("autre clé : %v", err)
+	}
+	if _, err := OpenMailbox(path, nil); !errors.Is(err, ErrWrongKey) {
+		t.Fatalf("sans clé : %v", err)
+	}
+	m, err = OpenMailbox(path, testKey)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer m.Close()
-
-	if _, ok, _ := m.GetSecret(ctx, "token"); ok {
-		t.Fatal("secret inattendu")
-	}
-	m.SetSecret(ctx, "token", []byte{1})
-	m.SetSecret(ctx, "token", []byte{2})
-	if v, ok, err := m.GetSecret(ctx, "token"); err != nil || !ok || !bytes.Equal(v, []byte{2}) {
-		t.Fatalf("GetSecret = %v ok:%v err:%v", v, ok, err)
-	}
-	m.DeleteSecret(ctx, "token")
-	if _, ok, _ := m.GetSecret(ctx, "token"); ok {
-		t.Fatal("secret non supprimé")
+	if got, err := m.GetMessage(ctx, "1"); err != nil || got.Subject != "marqueur-objet" {
+		t.Fatalf("relu : %+v, %v", got, err)
 	}
 }
 
-// TestFTS5Available : FTS5 est présent dans le SQLite de modernc. L'appli ne
-// l'utilise pas (métadonnées chiffrées), mais le test documente la capacité.
-func TestFTS5Available(t *testing.T) {
-	ctx := context.Background()
-	db := openTestApp(t).SQL()
-
-	if _, err := db.ExecContext(ctx, `CREATE VIRTUAL TABLE docs USING fts5(title, body)`); err != nil {
-		t.Fatalf("FTS5 indisponible: %v", err)
+// TestPlaintextDB : une base en clair (app.db, ou base de compte d'avant le
+// chiffrement du fichier) est reconnue, puis supprimée avec ses annexes.
+func TestPlaintextDB(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.db")
+	a, err := OpenApp(path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	db.ExecContext(ctx, `INSERT INTO docs(title, body) VALUES
-		('Go', 'Un langage compilé'), ('SQLite', 'Une base avec recherche plein texte')`)
-
-	var title string
-	if err := db.QueryRowContext(ctx, `SELECT title FROM docs WHERE docs MATCH ?`, "recherche").Scan(&title); err != nil || title != "SQLite" {
-		t.Fatalf("MATCH = %q, %v", title, err)
+	a.Close()
+	if !IsPlaintextDB(path) || IsPlaintextDB(filepath.Join(dir, "absente.db")) {
+		t.Fatal("IsPlaintextDB")
+	}
+	if _, err := OpenMailbox(path, testKey); !errors.Is(err, ErrWrongKey) {
+		t.Fatalf("base en clair ouverte avec une clé : %v", err)
+	}
+	os.WriteFile(path+"-wal", []byte("x"), 0o600)
+	if err := RemoveDB(path); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Fatalf("restent : %v", entries)
+	}
+	if err := RemoveDB(path); err != nil {
+		t.Fatalf("seconde suppression : %v", err)
 	}
 }

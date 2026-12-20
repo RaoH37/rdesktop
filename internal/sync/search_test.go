@@ -1,7 +1,6 @@
 package sync
 
 import (
-	"bytes"
 	"context"
 	"slices"
 	"testing"
@@ -28,7 +27,7 @@ func TestSearchHeaders(t *testing.T) {
 	f.run(t)
 
 	ctx := context.Background()
-	folders, err := LoadFolders(ctx, f.engine.Mailbox, f.engine.Vault)
+	folders, err := LoadFolders(ctx, f.engine.Mailbox)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,6 +48,12 @@ func TestSearchHeaders(t *testing.T) {
 		{"destinataire", Criteria{To: "zoe"}, []string{b}},
 		{"objet", Criteria{Subject: "équipe"}, []string{a}},
 		{"objet absent", Criteria{Subject: "zoé"}, nil},
+		{"début de mot", Criteria{Text: "dev"}, []string{b, c}},
+		{"milieu de mot", Criteria{Text: "evis"}, nil},
+		{"apostrophe", Criteria{Text: "l'équipe"}, []string{a}},
+		{"adresse", Criteria{From: "helene@example.test"}, []string{a}},
+		{"syntaxe FTS5 non interprétée", Criteria{Text: `"devis - NEAR( OR* {subject}:`}, nil},
+		{"guillemet et tiret seuls", Criteria{Text: `" - devis`}, []string{b, c}},
 		{"dossier seul", Criteria{FolderID: "300"}, []string{b}},
 		{"dossier et sous-dossiers", Criteria{FolderID: "2", Subfolders: true}, []string{a, b, c}},
 		{"corbeille choisie", Criteria{FolderID: "3", Text: "devis"}, []string{d}},
@@ -59,7 +64,7 @@ func TestSearchHeaders(t *testing.T) {
 		{"depuis hier", Criteria{After: day(24 * time.Hour)}, []string{a, b, e}},
 		{"jusqu'à il y a 2 jours", Criteria{Before: day(2 * 24 * time.Hour)}, []string{c}},
 	} {
-		hs, err := SearchHeaders(ctx, f.engine.Mailbox, f.engine.Vault, tc.c, folders)
+		hs, err := SearchHeaders(ctx, f.engine.Mailbox, tc.c, folders)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -79,18 +84,14 @@ func TestSearchHeaders(t *testing.T) {
 func TestSavedSearchCodec(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	mb, v := f.engine.Mailbox, f.engine.Vault
+	mb := f.engine.Mailbox
 	after := time.Date(2026, 12, 1, 0, 0, 0, 0, time.Local)
 	s := SavedSearch{ID: "s1", Name: "Factures d'Hélène", Created: time.UnixMilli(1000),
 		Criteria: Criteria{From: "helene@example.test", Subject: "facture", After: after, Flagged: true}}
-	if err := PutSavedSearch(ctx, mb, v, s); err != nil {
+	if err := PutSavedSearch(ctx, mb, s); err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := mb.ListSavedSearches(ctx)
-	if len(raw) != 1 || bytes.Contains(raw[0].Name, []byte("Hélène")) || bytes.Contains(raw[0].Criteria, []byte("helene")) {
-		t.Fatal("recherche stockée en clair")
-	}
-	got, err := LoadSavedSearches(ctx, mb, v)
+	got, err := LoadSavedSearches(ctx, mb)
 	if err != nil || len(got) != 1 {
 		t.Fatalf("%v, %v", got, err)
 	}

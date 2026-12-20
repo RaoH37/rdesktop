@@ -85,7 +85,7 @@ type Engine struct {
 	// échoué). Appelé depuis la goroutine de la passe.
 	OnFolder func(folderID string)
 	// NotifyEvery : délai minimal entre deux OnChange en cours de passe
-	// (chaque OnChange fait relire et déchiffrer le dossier affiché).
+	// (chaque OnChange fait relire le dossier affiché).
 	// 0 : DefaultNotifyEvery.
 	NotifyEvery time.Duration
 	Log         *slog.Logger // nil : aucun journal (métadonnées seulement, voir applog)
@@ -174,11 +174,11 @@ func (e *Engine) readCc(ctx context.Context, ref store.MessageRef) error {
 		}
 		body.Close()
 	}
-	sealed, err := sealCc(e.Vault, ref.ID, cc)
+	col, err := ccColumn(cc)
 	if err != nil {
 		return err
 	}
-	return e.Mailbox.SetCc(ctx, ref.ID, ref.Rev, sealed)
+	return e.Mailbox.SetCc(ctx, ref.ID, ref.Rev, col)
 }
 
 func (e *Engine) syncHeaders(ctx context.Context, res *Result) error {
@@ -189,11 +189,11 @@ func (e *Engine) syncHeaders(ctx context.Context, res *Result) error {
 	}); err != nil {
 		return fmt.Errorf("liste des dossiers: %w", err)
 	}
-	sealed := make([]store.Folder, len(remote))
+	rows := make([]store.Folder, len(remote))
 	for i, f := range remote {
-		sealed[i] = sealFolder(e.Vault, f)
+		rows[i] = folderRow(f)
 	}
-	removed, err := e.Mailbox.ReplaceFolders(ctx, sealed)
+	removed, err := e.Mailbox.ReplaceFolders(ctx, rows)
 	if err != nil {
 		return err
 	}
@@ -265,11 +265,11 @@ func (e *Engine) syncTags(ctx context.Context) error {
 	}); err != nil {
 		return fmt.Errorf("liste des tags: %w", err)
 	}
-	sealed := make([]store.Tag, len(remote))
+	rows := make([]store.Tag, len(remote))
 	for i, t := range remote {
-		sealed[i] = sealTag(e.Vault, t)
+		rows[i] = tagRow(t)
 	}
-	return e.Mailbox.ReplaceTags(ctx, sealed)
+	return e.Mailbox.ReplaceTags(ctx, rows)
 }
 
 // reconcile aligne la liste des messages d'un dossier sur celle du serveur
@@ -334,7 +334,7 @@ func (e *Engine) reconcile(ctx context.Context, f store.Folder, res *Result) (de
 }
 
 // fetchHeaders parcourt toutes les pages d'une recherche et enregistre les
-// en-têtes chiffrés. Renvoie le nombre d'en-têtes enregistrés.
+// en-têtes. Renvoie le nombre d'en-têtes enregistrés.
 func (e *Engine) fetchHeaders(ctx context.Context, query string) (int, error) {
 	total := 0
 	for offset := 0; ; {
@@ -347,7 +347,7 @@ func (e *Engine) fetchHeaders(ctx context.Context, query string) (int, error) {
 		}
 		msgs := make([]store.Message, 0, len(page.Messages))
 		for _, m := range page.Messages {
-			sm, err := sealMessage(e.Vault, m)
+			sm, err := messageRow(m)
 			if err != nil {
 				return total, err
 			}
@@ -536,7 +536,7 @@ func (e *Engine) CreateFolder(ctx context.Context, parentID, name string) (strin
 	}); err != nil {
 		return "", err
 	}
-	if err := e.Mailbox.UpsertFolder(ctx, sealFolder(e.Vault, f)); err != nil {
+	if err := e.Mailbox.UpsertFolder(ctx, folderRow(f)); err != nil {
 		return "", err
 	}
 	return f.ID, nil
@@ -552,7 +552,7 @@ func (e *Engine) CreateTag(ctx context.Context, name, color string) (string, err
 	}); err != nil {
 		return "", err
 	}
-	if err := e.Mailbox.UpsertTag(ctx, sealTag(e.Vault, t)); err != nil {
+	if err := e.Mailbox.UpsertTag(ctx, tagRow(t)); err != nil {
 		return "", err
 	}
 	return t.ID, nil

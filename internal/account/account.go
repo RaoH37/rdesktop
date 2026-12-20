@@ -195,7 +195,7 @@ func (s *Service) Create(ctx context.Context, in NewAccount) (_ *Session, err er
 		return nil, fmt.Errorf("création du dossier des mails: %w", err)
 	}
 
-	mb, err := store.OpenMailbox(filepath.Join(accDir, "account.db"))
+	mb, err := store.OpenMailbox(filepath.Join(accDir, "account.db"), v.DatabaseKey())
 	if err != nil {
 		return nil, err
 	}
@@ -239,8 +239,18 @@ func (s *Service) Unlock(ctx context.Context, id, password string) (*Session, er
 		s.log().Info("déverrouillage refusé", "account", id, applog.Err(err))
 		return nil, err
 	}
-	mb, err := store.OpenMailbox(filepath.Join(s.accountDir(id), "account.db"))
+	dbPath := filepath.Join(s.accountDir(id), "account.db")
+	if store.IsPlaintextDB(dbPath) {
+		// Base d'avant le chiffrement du fichier entier : recréée, la
+		// synchronisation la remplit de nouveau (les .eml restent valides).
+		s.log().Warn("ancienne base en clair : recréée", "account", id)
+		if err := store.RemoveDB(dbPath); err != nil {
+			return nil, err
+		}
+	}
+	mb, err := store.OpenMailbox(dbPath, v.DatabaseKey())
 	if err != nil {
+		s.log().Error("ouverture de la base du compte", "account", id, applog.Err(err))
 		return nil, err
 	}
 	now := time.Now()

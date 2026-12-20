@@ -375,15 +375,15 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	dir := t.TempDir()
-	mb, err := store.OpenMailbox(filepath.Join(dir, "account.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { mb.Close() })
 	v, _, err := vault.Create("pw", 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
+	mb, err := store.OpenMailbox(filepath.Join(dir, "account.db"), v.DatabaseKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { mb.Close() })
 	mailDir := filepath.Join(dir, "mail")
 	os.Mkdir(mailDir, 0o700)
 
@@ -417,7 +417,7 @@ func (f *fixture) assertSame(t *testing.T) {
 	for _, m := range f.srv.messages {
 		want[m.ID] = m.FolderID + "|" + m.Flags + "|" + m.Subject
 	}
-	folders, err := LoadFolders(ctx, f.engine.Mailbox, f.engine.Vault)
+	folders, err := LoadFolders(ctx, f.engine.Mailbox)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +428,7 @@ func (f *fixture) assertSame(t *testing.T) {
 		if fo.Name != f.srv.folders[fo.ID].Name {
 			t.Fatalf("dossier %s : nom %q", fo.ID, fo.Name)
 		}
-		hs, err := LoadHeaders(ctx, f.engine.Mailbox, f.engine.Vault, fo.ID)
+		hs, err := LoadHeaders(ctx, f.engine.Mailbox, fo.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -488,9 +488,15 @@ func TestFirstSync(t *testing.T) {
 	if string(body) != "Subject: envoyé récent\r\n\r\ncorps "+recent {
 		t.Fatalf("contenu = %q", body)
 	}
-	m, _ := mb.GetMessage(ctx, recent)
-	if bytes.Contains(m.Subject, []byte("envoyé")) || bytes.Contains(m.Sender, []byte("alice")) {
-		t.Fatal("en-tête stocké en clair")
+	// La base (et son journal WAL) est chiffrée en entier.
+	for _, name := range []string{"account.db", "account.db-wal"} {
+		raw, _ := os.ReadFile(filepath.Join(filepath.Dir(f.engine.MailDir), name))
+		if bytes.Contains(raw, []byte("envoyé récent")) || bytes.Contains(raw, []byte("alice@example.test")) {
+			t.Fatalf("en-tête en clair dans %s", name)
+		}
+	}
+	if m, _ := mb.GetMessage(ctx, recent); m.Subject != "envoyé récent" {
+		t.Fatalf("objet relu : %q", m.Subject)
 	}
 	if _, err := OpenBody(v, f.engine.MailDir, old); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("contenu absent : %v", err)
@@ -785,7 +791,7 @@ func TestFolderColor(t *testing.T) {
 	f.run(t)
 
 	colors := func() map[string]string {
-		fs, err := LoadFolders(context.Background(), f.engine.Mailbox, f.engine.Vault)
+		fs, err := LoadFolders(context.Background(), f.engine.Mailbox)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -807,12 +813,6 @@ func TestFolderColor(t *testing.T) {
 		t.Fatalf("après changement : %v", got)
 	}
 
-	rows, _ := f.engine.Mailbox.ListFolders(context.Background())
-	for _, r := range rows {
-		if bytes.Contains(r.Color, []byte("00AA00")) {
-			t.Fatal("couleur stockée en clair")
-		}
-	}
 }
 
 // Création d'un dossier : sur le serveur d'abord, puis tout de suite en base ;
@@ -826,7 +826,7 @@ func TestCreateFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fs, _ := LoadFolders(ctx, f.engine.Mailbox, f.engine.Vault)
+	fs, _ := LoadFolders(ctx, f.engine.Mailbox)
 	found := false
 	for _, x := range fs {
 		if x.ID == id && x.ParentID == "2" && x.Name == "Factures" {
@@ -846,7 +846,7 @@ func TestCreateFolder(t *testing.T) {
 	if _, err := f.engine.CreateFolder(ctx, "2", "Hors ligne"); !errors.Is(err, carbonio.ErrUnreachable) {
 		t.Fatalf("hors ligne : %v", err)
 	}
-	fs2, _ := LoadFolders(ctx, f.engine.Mailbox, f.engine.Vault)
+	fs2, _ := LoadFolders(ctx, f.engine.Mailbox)
 	if len(fs2) != len(fs) {
 		t.Fatal("dossier créé localement sans le serveur")
 	}
@@ -863,7 +863,7 @@ func TestTags(t *testing.T) {
 
 	load := func() map[string]Tag {
 		t.Helper()
-		tags, err := LoadTags(ctx, f.engine.Mailbox, f.engine.Vault)
+		tags, err := LoadTags(ctx, f.engine.Mailbox)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -877,12 +877,6 @@ func TestTags(t *testing.T) {
 	if len(got) != 2 || got["64"] != (Tag{ID: "64", Name: "Important", Color: "5", Unread: 1, Count: 2}) ||
 		got["65"].Color != "#00AA00" {
 		t.Fatalf("tags = %+v", got)
-	}
-	rows, _ := f.engine.Mailbox.ListTags(ctx)
-	for _, r := range rows {
-		if bytes.Contains(r.Name, []byte("Perso")) || bytes.Contains(r.Color, []byte("00AA00")) {
-			t.Fatal("tag stocké en clair")
-		}
 	}
 
 	delete(f.srv.tags, "65")
@@ -918,7 +912,7 @@ func TestHeaderTags(t *testing.T) {
 	f.srv.messages[tagged].Tags = "65,64"
 	f.srv.add("2", 2*time.Hour, "sans tag")
 	f.run(t)
-	hs, err := LoadHeaders(context.Background(), f.engine.Mailbox, f.engine.Vault, "2")
+	hs, err := LoadHeaders(context.Background(), f.engine.Mailbox, "2")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -933,7 +927,7 @@ func TestHeaderTags(t *testing.T) {
 	trashed := f.srv.add("3", 10*time.Minute, "corbeille taguée")
 	f.srv.messages[trashed].Tags = "64"
 	f.run(t)
-	th, err := LoadTagHeaders(context.Background(), f.engine.Mailbox, f.engine.Vault, "64")
+	th, err := LoadTagHeaders(context.Background(), f.engine.Mailbox, "64")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -957,7 +951,7 @@ func TestCcFromEML(t *testing.T) {
 
 	cc := func(id string) []Address {
 		t.Helper()
-		hs, err := LoadHeaders(ctx, f.engine.Mailbox, f.engine.Vault, "2")
+		hs, err := LoadHeaders(ctx, f.engine.Mailbox, "2")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -977,9 +971,6 @@ func TestCcFromEML(t *testing.T) {
 	}
 	if m, _ := f.engine.Mailbox.GetMessage(ctx, plain); m.Cc == nil || cc(plain) != nil {
 		t.Fatal("message sans copie : .eml non marqué comme lu")
-	}
-	if m, _ := f.engine.Mailbox.GetMessage(ctx, recent); bytes.Contains(m.Cc, []byte("carol")) {
-		t.Fatal("Cc stockés en clair")
 	}
 	if err := f.engine.FetchBody(ctx, old); err != nil {
 		t.Fatal(err)

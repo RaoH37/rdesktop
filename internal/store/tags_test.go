@@ -11,19 +11,19 @@ func TestReplaceTags(t *testing.T) {
 	m := openTestMailbox(t)
 
 	if err := m.ReplaceTags(ctx, []Tag{
-		{ID: "64", Name: []byte("n64"), Color: []byte("c64"), Count: 3},
-		{ID: "65", Name: []byte("n65"), Color: []byte("c65")},
+		{ID: "64", Name: "n64", Color: "c64", Count: 3},
+		{ID: "65", Name: "n65", Color: "c65"},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	// 65 disparaît, 64 change, 66 arrive.
 	if err := m.ReplaceTags(ctx, []Tag{
-		{ID: "64", Name: []byte("x64"), Color: []byte("c64"), Unread: 1, Count: 4},
-		{ID: "66", Name: []byte("n66"), Color: []byte("c66")},
+		{ID: "64", Name: "x64", Color: "c64", Unread: 1, Count: 4},
+		{ID: "66", Name: "n66", Color: "c66"},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.UpsertTag(ctx, Tag{ID: "67", Name: []byte("n67"), Color: []byte("")}); err != nil {
+	if err := m.UpsertTag(ctx, Tag{ID: "67", Name: "n67", Color: ""}); err != nil {
 		t.Fatal(err)
 	}
 	tags, err := m.ListTags(ctx)
@@ -42,20 +42,20 @@ func TestQueueTagActions(t *testing.T) {
 	ctx := context.Background()
 	m := openTestMailbox(t)
 	server := []Tag{
-		{ID: "64", Name: []byte("n64"), Color: []byte("c64")},
-		{ID: "65", Name: []byte("n65"), Color: []byte("c65")},
+		{ID: "64", Name: "n64", Color: "c64"},
+		{ID: "65", Name: "n65", Color: "c65"},
 	}
 	if err := m.ReplaceTags(ctx, server); err != nil {
 		t.Fatal(err)
 	}
 
-	if ok, err := m.QueueTagUpdate(ctx, "64", []byte("x64"), nil, 1); !ok || err != nil {
+	if ok, err := m.QueueTagUpdate(ctx, "64", ptr("x64"), nil, 1); !ok || err != nil {
 		t.Fatalf("renommage : %v %v", ok, err)
 	}
-	if ok, err := m.QueueTagUpdate(ctx, "64", []byte("y64"), []byte("d64"), 2); !ok || err != nil {
+	if ok, err := m.QueueTagUpdate(ctx, "64", ptr("y64"), ptr("d64"), 2); !ok || err != nil {
 		t.Fatalf("modification : %v %v", ok, err)
 	}
-	if ok, _ := m.QueueTagUpdate(ctx, "99", []byte("x"), nil, 3); ok {
+	if ok, _ := m.QueueTagUpdate(ctx, "99", ptr("x"), nil, 3); ok {
 		t.Fatal("tag absent modifié")
 	}
 	if ok, err := m.QueueTagDelete(ctx, "65", 4); !ok || err != nil {
@@ -96,3 +96,5 @@ func TestQueueTagActions(t *testing.T) {
 		t.Fatalf("tags = %+v", tags)
 	}
 }
+
+func ptr(s string) *string { return &s }

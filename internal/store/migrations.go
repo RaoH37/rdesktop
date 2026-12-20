@@ -43,63 +43,64 @@ CREATE TABLE accounts (
 	},
 }
 
-// accountMigrations : schéma de account.db.
+// accountMigrations : schéma de account.db (fichier chiffré : tout est en
+// clair à l'intérieur). Repris de zéro au passage au fichier chiffré (les
+// bases précédentes, en clair, sont recréées : voir IsPlaintextDB).
 var accountMigrations = []migration{
 	{
 		version: 1,
-		name:    "init",
+		name:    "init_chiffree",
 		sql: `
 CREATE TABLE preferences (
 	key   TEXT PRIMARY KEY,
 	value TEXT
 );
 
--- Valeurs sensibles (authToken…), toujours chiffrées par la DEK du compte.
-CREATE TABLE secrets (
-	key   TEXT PRIMARY KEY,
-	value BLOB NOT NULL
-);
-
+-- File des actions locales à envoyer au serveur (outbox).
+-- attempts : échecs déjà subis ; next_at (ms) : pas d'envoi avant ;
+-- error : cause du dernier échec (code, jamais de donnée personnelle).
 CREATE TABLE sync_queue (
 	id         INTEGER PRIMARY KEY,
 	entity     TEXT,
 	entity_id  TEXT,
 	payload    TEXT,
 	status     TEXT,
-	created_at INTEGER
+	created_at INTEGER,
+	attempts   INTEGER NOT NULL DEFAULT 0,
+	next_at    INTEGER NOT NULL DEFAULT 0,
+	error      TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX idx_sync_queue_status ON sync_queue(status, created_at);
+CREATE INDEX idx_sync_queue_entity ON sync_queue(entity, entity_id, status);
 
-CREATE TABLE sync_state (
-	key   TEXT PRIMARY KEY,
-	value TEXT
-);`,
-	},
-	{
-		version: 2,
-		name:    "folders_messages",
-		sql: `
--- Dossiers de mails. name est chiffré par la DEK.
+-- Dossiers de mails. color : "#RRGGBB", "1"…"9" (palette) ou "".
 -- server_modseq : i4ms renvoyé par le dernier GetFolderRequest ;
--- synced_modseq : i4ms jusqu'où les messages du dossier sont à jour
--- (0 = jamais synchronisé).
+-- synced_modseq : i4ms jusqu'où les messages du dossier sont à jour (0 = jamais) ;
+-- synced_at (ms) : fin de la dernière passe qui l'a trouvé à jour (0 = jamais).
 CREATE TABLE folders (
 	id            TEXT PRIMARY KEY,
 	parent_id     TEXT NOT NULL DEFAULT '',
-	name          BLOB NOT NULL,
+	name          TEXT NOT NULL,
+	color         TEXT NOT NULL DEFAULT '',
 	view          TEXT NOT NULL DEFAULT '',
 	flags         TEXT NOT NULL DEFAULT '',
 	unread        INTEGER NOT NULL DEFAULT 0,
 	count         INTEGER NOT NULL DEFAULT 0,
 	server_modseq INTEGER NOT NULL DEFAULT 0,
-	synced_modseq INTEGER NOT NULL DEFAULT 0
+	synced_modseq INTEGER NOT NULL DEFAULT 0,
+	synced_at     INTEGER NOT NULL DEFAULT 0
 );
 
--- En-têtes des messages. subject, sender, recipients et fragment sont
--- chiffrés ; date (ms), taille, drapeaux et tags restent en clair pour trier.
+-- En-têtes des messages. num : clé entière stable (rowid de l'index plein
+-- texte ; un VACUUM ne la change pas) ; id : ID du serveur.
+-- sender : adresse JSON {"n","e"} ; recipients : JSON {"to":[…],"cc":[…]}
+-- (Carbonio ne donne pas Cc dans une recherche) ; cc : liste JSON lue dans le
+-- .eml, NULL s'il n'a pas été lu (remis à NULL quand la révision change).
+-- date en ms ; tags : ID séparés par des virgules ;
 -- body_rev : révision du .eml stocké, NULL s'il n'est pas téléchargé.
 CREATE TABLE messages (
-	id         TEXT PRIMARY KEY,
+	num        INTEGER PRIMARY KEY,
+	id         TEXT NOT NULL UNIQUE,
 	folder_id  TEXT NOT NULL,
 	date       INTEGER NOT NULL,
 	size       INTEGER NOT NULL DEFAULT 0,
@@ -107,84 +108,64 @@ CREATE TABLE messages (
 	tags       TEXT NOT NULL DEFAULT '',
 	modseq     INTEGER NOT NULL DEFAULT 0,
 	rev        INTEGER NOT NULL DEFAULT 0,
-	subject    BLOB,
-	sender     BLOB,
-	recipients BLOB,
-	fragment   BLOB,
+	subject    TEXT NOT NULL DEFAULT '',
+	sender     TEXT NOT NULL DEFAULT '{}',
+	recipients TEXT NOT NULL DEFAULT '{}',
+	fragment   TEXT NOT NULL DEFAULT '',
+	cc         TEXT,
 	body_rev   INTEGER
 );
 CREATE INDEX idx_messages_folder_date ON messages(folder_id, date DESC);
-CREATE INDEX idx_messages_date ON messages(date DESC);`,
-	},
-	{
-		version: 3,
-		name:    "sync_queue_retry",
-		sql: `
--- File des actions locales à envoyer au serveur (outbox).
--- attempts : échecs déjà subis ; next_at (ms) : pas d'envoi avant ;
--- error : cause du dernier échec (code, jamais de donnée personnelle).
-ALTER TABLE sync_queue ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE sync_queue ADD COLUMN next_at INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE sync_queue ADD COLUMN error TEXT NOT NULL DEFAULT '';
-CREATE INDEX idx_sync_queue_entity ON sync_queue(entity, entity_id, status);`,
-	},
-	{
-		version: 4,
-		name:    "folder_color",
-		sql: `
--- Couleur du dossier choisie dans Carbonio, chiffrée (voir sync.sealFolder).
-ALTER TABLE folders ADD COLUMN color BLOB;`,
-	},
-	{
-		version: 5,
-		name:    "folder_synced_at",
-		sql: `
--- Dernière synchronisation du dossier (ms) : fin de la dernière passe qui l'a
--- trouvé à jour avec le serveur. 0 : jamais.
-ALTER TABLE folders ADD COLUMN synced_at INTEGER NOT NULL DEFAULT 0;`,
-	},
-	{
-		version: 6,
-		name:    "tags",
-		sql: `
--- Tags de la boîte. name et color sont chiffrés (voir sync.sealTag) ;
--- unread et count : nombres de messages non lus et de messages du tag.
+CREATE INDEX idx_messages_date ON messages(date DESC);
+
+-- Index plein texte des en-têtes (objet, expéditeur, destinataires, extrait),
+-- sans copie du texte (contentless) ; casse et accents ignorés. Tenu à jour
+-- par les déclencheurs ci-dessous. Expéditeur et destinataires sont du JSON :
+-- seules les valeurs (noms, adresses) sont indexées, pas les clés (texte
+-- brut indexé tel quel s'il n'est pas du JSON).
+CREATE VIRTUAL TABLE messages_fts USING fts5(
+	subject, sender, recipients, fragment,
+	content = '', contentless_delete = 1,
+	tokenize = 'unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER messages_fts_insert AFTER INSERT ON messages BEGIN
+	INSERT INTO messages_fts(rowid, subject, sender, recipients, fragment)
+	VALUES (new.num, new.subject,
+		CASE WHEN json_valid(new.sender) THEN (SELECT group_concat(value, ' ') FROM json_tree(new.sender) WHERE type = 'text') ELSE new.sender END,
+		concat_ws(' ', CASE WHEN json_valid(new.recipients) THEN (SELECT group_concat(value, ' ') FROM json_tree(new.recipients) WHERE type = 'text') ELSE new.recipients END,
+			CASE WHEN json_valid(new.cc) THEN (SELECT group_concat(value, ' ') FROM json_tree(new.cc) WHERE type = 'text') ELSE new.cc END),
+		new.fragment);
+END;
+CREATE TRIGGER messages_fts_delete AFTER DELETE ON messages BEGIN
+	DELETE FROM messages_fts WHERE rowid = old.num;
+END;
+CREATE TRIGGER messages_fts_update AFTER UPDATE OF subject, sender, recipients, fragment, cc ON messages BEGIN
+	DELETE FROM messages_fts WHERE rowid = old.num;
+	INSERT INTO messages_fts(rowid, subject, sender, recipients, fragment)
+	VALUES (new.num, new.subject,
+		CASE WHEN json_valid(new.sender) THEN (SELECT group_concat(value, ' ') FROM json_tree(new.sender) WHERE type = 'text') ELSE new.sender END,
+		concat_ws(' ', CASE WHEN json_valid(new.recipients) THEN (SELECT group_concat(value, ' ') FROM json_tree(new.recipients) WHERE type = 'text') ELSE new.recipients END,
+			CASE WHEN json_valid(new.cc) THEN (SELECT group_concat(value, ' ') FROM json_tree(new.cc) WHERE type = 'text') ELSE new.cc END),
+		new.fragment);
+END;
+
+-- Tags de la boîte ; unread et count : nombres de messages non lus et de
+-- messages du tag ; color comme folders.color.
 CREATE TABLE tags (
 	id     TEXT PRIMARY KEY,
-	name   BLOB NOT NULL,
-	color  BLOB NOT NULL,
+	name   TEXT NOT NULL,
+	color  TEXT NOT NULL DEFAULT '',
 	unread INTEGER NOT NULL DEFAULT 0,
 	count  INTEGER NOT NULL DEFAULT 0
-);`,
-	},
-	{
-		version: 7,
-		name:    "reread_recipients",
-		sql: `
--- Les recherches ne demandaient pas les destinataires (recipients vide) :
--- relecture complète de chaque dossier à la passe suivante.
-UPDATE folders SET synced_modseq = 0;`,
-	},
-	{
-		version: 8,
-		name:    "message_cc",
-		sql: `
--- Destinataires en copie lus dans le .eml (Carbonio ne les donne pas dans une
--- recherche), chiffrés (voir sync.sealCc). NULL : .eml pas encore lu ; remis à
--- NULL quand la révision du message change.
-ALTER TABLE messages ADD COLUMN cc BLOB;`,
-	},
-	{
-		version: 9,
-		name:    "saved_searches",
-		sql: `
+);
+
 -- Recherches enregistrées dans le logiciel (jamais envoyées au serveur).
--- name et criteria sont chiffrés (voir sync.sealSavedSearch) ; created (ms)
--- ne sert qu'à départager deux noms identiques.
+-- criteria : JSON (sync.Criteria) ; created (ms) ne sert qu'à départager
+-- deux noms identiques.
 CREATE TABLE saved_searches (
 	id       TEXT PRIMARY KEY,
-	name     BLOB NOT NULL,
-	criteria BLOB NOT NULL,
+	name     TEXT NOT NULL,
+	criteria TEXT NOT NULL,
 	created  INTEGER NOT NULL
 );`,
 	},

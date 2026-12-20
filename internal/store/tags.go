@@ -6,11 +6,11 @@ import (
 	"errors"
 )
 
-// Tag est une ligne de la table tags. Name et Color sont chiffrés.
+// Tag est une ligne de la table tags. Color comme Folder.Color.
 type Tag struct {
 	ID     string
-	Name   []byte
-	Color  []byte
+	Name   string
+	Color  string
 	Unread int
 	Count  int
 }
@@ -21,7 +21,7 @@ const tagPendingGuard = `EXISTS (SELECT 1 FROM sync_queue
 	WHERE entity = 'tag' AND entity_id = ? AND status IN ('pending', 'sending'))`
 
 // Payloads des actions sur un tag : l'opération seule, le nom et la couleur
-// restent chiffrés dans la table tags.
+// sont relus dans la table tags à l'envoi.
 const (
 	tagRenamePayload = `{"op":"rename"}`
 	tagColorPayload  = `{"op":"color"}`
@@ -125,10 +125,10 @@ ON CONFLICT(id) DO UPDATE SET
 }
 
 // QueueTagUpdate enregistre tout de suite le nouveau nom et/ou la nouvelle
-// couleur (chiffrés ; nil : inchangé) d'un tag et ajoute leur envoi à la
+// couleur (nil : inchangé) d'un tag et ajoute leur envoi à la
 // file, dans une transaction. Un changement du même genre pas encore envoyé
 // est remplacé. Faux si le tag n'existe pas.
-func (m *Mailbox) QueueTagUpdate(ctx context.Context, id string, name, color []byte, now int64) (bool, error) {
+func (m *Mailbox) QueueTagUpdate(ctx context.Context, id string, name, color *string, now int64) (bool, error) {
 	tx, err := m.sql.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -144,14 +144,14 @@ func (m *Mailbox) QueueTagUpdate(ctx context.Context, id string, name, color []b
 	}
 	for _, ch := range []struct {
 		column  string
-		value   []byte
+		value   *string
 		payload string
 	}{{"name", name, tagRenamePayload}, {"color", color, tagColorPayload}} {
 		if ch.value == nil {
 			continue
 		}
 		// column ne vient que de la liste ci-dessus, jamais de l'utilisateur.
-		if _, err := tx.ExecContext(ctx, `UPDATE tags SET `+ch.column+` = ? WHERE id = ?`, ch.value, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE tags SET `+ch.column+` = ? WHERE id = ?`, *ch.value, id); err != nil {
 			return false, err
 		}
 		if err := queueTagAction(ctx, tx, id, ch.payload, now); err != nil {

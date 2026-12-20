@@ -105,7 +105,7 @@ func (e *Engine) send(ctx context.Context, a store.Action) error {
 		return e.sendTag(ctx, a)
 	}
 	if a.Entity == store.EntityFolder {
-		color, err := localFolderColor(ctx, e.Mailbox, e.Vault, a.ItemID)
+		color, err := localFolderColor(ctx, e.Mailbox, a.ItemID)
 		if errors.Is(err, store.ErrNotFound) {
 			return carbonio.ErrNotFound // dossier supprimé entre-temps
 		}
@@ -129,7 +129,7 @@ func (e *Engine) sendTag(ctx context.Context, a store.Action) error {
 	if a.Op == store.OpDelete {
 		return e.do(ctx, func(r Remote) error { return r.DeleteTag(ctx, a.ItemID) })
 	}
-	t, err := localTag(ctx, e.Mailbox, e.Vault, a.ItemID)
+	t, err := localTag(ctx, e.Mailbox, a.ItemID)
 	if errors.Is(err, store.ErrNotFound) {
 		return carbonio.ErrNotFound // tag supprimé entre-temps
 	}

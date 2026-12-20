@@ -77,7 +77,7 @@ func (s *Session) SetFolderColor(ctx context.Context, folderID, color string) er
 	if !validColor(color) {
 		return fmt.Errorf("%w : couleur de dossier", ErrInvalidInput)
 	}
-	ok, err := appsync.QueueFolderColor(ctx, s.Mailbox, s.Vault, folderID, color, time.Now())
+	ok, err := appsync.QueueFolderColor(ctx, s.Mailbox, folderID, color, time.Now())
 	if err != nil {
 		return err
 	}
@@ -187,7 +187,7 @@ func (s *Session) UpdateTag(ctx context.Context, id, name, color string) error {
 	if err := checkTag(name, color); err != nil {
 		return err
 	}
-	tags, err := appsync.LoadTags(ctx, s.Mailbox, s.Vault)
+	tags, err := appsync.LoadTags(ctx, s.Mailbox)
 	if err != nil {
 		return err
 	}
@@ -212,7 +212,7 @@ func (s *Session) UpdateTag(ctx context.Context, id, name, color string) error {
 	if newName == nil && newColor == nil {
 		return nil
 	}
-	if _, err := appsync.QueueTagUpdate(ctx, s.Mailbox, s.Vault, id, newName, newColor, time.Now()); err != nil {
+	if _, err := appsync.QueueTagUpdate(ctx, s.Mailbox, id, newName, newColor, time.Now()); err != nil {
 		return err
 	}
 	s.log().Info("tag modifié", "tag", id, "rename", newName != nil, "color", newColor != nil)

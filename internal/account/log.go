@@ -15,6 +15,7 @@ func init() {
 	applog.RegisterKind(ErrInvalidInput, "invalid_input")
 	applog.RegisterKind(ErrBodyUnavailable, "body_unavailable")
 	applog.RegisterKind(store.ErrNotFound, "local_not_found")
+	applog.RegisterKind(store.ErrWrongKey, "local_wrong_key")
 	applog.RegisterKind(store.ErrDuplicate, "local_duplicate")
 }
 

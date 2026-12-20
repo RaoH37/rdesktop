@@ -2,11 +2,11 @@ package store
 
 import "context"
 
-// SavedSearch : recherche enregistrée (nom et critères déjà chiffrés).
+// SavedSearch : recherche enregistrée ; Criteria : JSON (sync.Criteria).
 type SavedSearch struct {
 	ID       string
-	Name     []byte
-	Criteria []byte
+	Name     string
+	Criteria string
 	Created  int64 // ms
 }
 

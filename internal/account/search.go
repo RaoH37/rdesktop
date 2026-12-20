@@ -15,8 +15,9 @@ import (
 	appsync "github.com/RaoH37/rdesktop/internal/sync"
 )
 
-// Recherches : locales (base du compte, en mémoire), jamais envoyées au
-// serveur, comme les recherches enregistrées (Carbonio les a retirées).
+// Recherches : locales (requête SQL et index FTS5 de la base du compte),
+// jamais envoyées au serveur, comme les recherches enregistrées (Carbonio les
+// a retirées).
 
 // MaxSearchName : longueur maximale du nom d'une recherche enregistrée.
 const MaxSearchName = 128
@@ -28,12 +29,12 @@ func (s *Session) Search(ctx context.Context, c appsync.Criteria) ([]appsync.Hea
 	if err != nil {
 		return nil, err
 	}
-	return appsync.SearchHeaders(ctx, s.Mailbox, s.Vault, c, folders)
+	return appsync.SearchHeaders(ctx, s.Mailbox, c, folders)
 }
 
 // SavedSearches renvoie les recherches enregistrées, triées par nom.
 func (s *Session) SavedSearches(ctx context.Context) ([]appsync.SavedSearch, error) {
-	l, err := appsync.LoadSavedSearches(ctx, s.Mailbox, s.Vault)
+	l, err := appsync.LoadSavedSearches(ctx, s.Mailbox)
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +55,7 @@ func (s *Session) SaveSearch(ctx context.Context, id, name string, c appsync.Cri
 	case utf8.RuneCountInString(name) > MaxSearchName:
 		return "", fmt.Errorf("%w : nom de recherche trop long (%d caractères au plus)", ErrInvalidInput, MaxSearchName)
 	}
-	existing, err := appsync.LoadSavedSearches(ctx, s.Mailbox, s.Vault)
+	existing, err := appsync.LoadSavedSearches(ctx, s.Mailbox)
 	if err != nil {
 		return "", err
 	}
@@ -74,7 +75,7 @@ func (s *Session) SaveSearch(ctx context.Context, id, name string, c appsync.Cri
 	if saved.ID == "" {
 		saved.ID = newSearchID()
 	}
-	if err := appsync.PutSavedSearch(ctx, s.Mailbox, s.Vault, saved); err != nil {
+	if err := appsync.PutSavedSearch(ctx, s.Mailbox, saved); err != nil {
 		return "", err
 	}
 	s.log().Info("recherche enregistrée", "search_id", saved.ID)

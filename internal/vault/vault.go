@@ -6,7 +6,7 @@
 //	                                  │ AES-256-GCM
 //	                                  ▼
 //	DEK aléatoire 256 bits, stockée chiffrée (« enveloppée ») dans app.db
-//	  ├─► Seal/Open : petites valeurs (métadonnées, tokens) en base
+//	  ├─► DatabaseKey : clé (HKDF) de la base du compte, chiffrée en entier
 //	  └─► NewWriter/NewReader : fichiers (.eml), une sous-clé HKDF par fichier
 //
 // Le mot de passe n'est jamais stocké : déchiffrer la DEK suffit à le
@@ -18,6 +18,7 @@ package vault
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
@@ -36,7 +37,8 @@ const (
 	// pour pouvoir en changer plus tard).
 	KDFPBKDF2SHA256 = "pbkdf2-sha256"
 
-	sealVersion = 1
+	sealVersion     = 1
+	databaseKeyInfo = "rdesktop/account.db"
 )
 
 var (
@@ -62,8 +64,7 @@ type Envelope struct {
 
 // Vault détient la DEK déverrouillée d'un compte. À garder uniquement en mémoire.
 type Vault struct {
-	dek  []byte
-	aead cipher.AEAD
+	dek []byte
 }
 
 // Create génère une nouvelle DEK protégée par password.
@@ -118,43 +119,22 @@ func (v *Vault) Wrap(password string, iterations int) (Envelope, error) {
 	return Envelope{KDF: params, WrappedKey: wrapped}, nil
 }
 
-// Seal chiffre une petite valeur. aad (« additional authenticated data »)
-// lie le chiffré à son contexte, par ex. "message:1234:subject" : un chiffré
-// copié vers une autre ligne ou colonne ne se déchiffrera pas.
-func (v *Vault) Seal(plaintext, aad []byte) []byte {
-	nonce := make([]byte, v.aead.NonceSize())
-	rand.Read(nonce)
-	out := append([]byte{sealVersion}, nonce...)
-	return v.aead.Seal(out, nonce, plaintext, aad)
-}
-
-// Open déchiffre une valeur produite par Seal avec le même aad.
-func (v *Vault) Open(ciphertext, aad []byte) ([]byte, error) {
-	ns := v.aead.NonceSize()
-	if len(ciphertext) < 1+ns+v.aead.Overhead() || ciphertext[0] != sealVersion {
-		return nil, ErrCorrupted
-	}
-	pt, err := v.aead.Open(nil, ciphertext[1:1+ns], ciphertext[1+ns:], aad)
+// DatabaseKey renvoie la clé de la base du compte (account.db, chiffrée en
+// entier par le pilote SQLite), dérivée de la DEK par HKDF : changer de mot
+// de passe ne la change pas.
+func (v *Vault) DatabaseKey() []byte {
+	key, err := hkdf.Key(sha256.New, v.dek, nil, databaseKeyInfo, keySize)
 	if err != nil {
-		return nil, ErrCorrupted
+		panic(err) // impossible : longueur fixe et valide
 	}
-	return pt, nil
-}
-
-// SealString et OpenString : variantes pratiques pour du texte.
-func (v *Vault) SealString(s, aad string) []byte { return v.Seal([]byte(s), []byte(aad)) }
-
-func (v *Vault) OpenString(ciphertext []byte, aad string) (string, error) {
-	pt, err := v.Open(ciphertext, []byte(aad))
-	return string(pt), err
+	return key
 }
 
 func newVault(dek []byte) (*Vault, error) {
-	aead, err := newGCM(dek)
-	if err != nil {
-		return nil, err
+	if len(dek) != keySize {
+		return nil, ErrCorrupted
 	}
-	return &Vault{dek: dek, aead: aead}, nil
+	return &Vault{dek: dek}, nil
 }
 
 func deriveKEK(password string, p KDFParams) ([]byte, error) {
@@ -172,19 +152,31 @@ func newGCM(key []byte) (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
-// seal/open à clé ponctuelle (pour envelopper la DEK).
+// seal/open : AES-256-GCM à clé ponctuelle (pour envelopper la DEK) ;
+// format : version (1 octet), nonce, chiffré.
 func seal(key, plaintext, aad []byte) ([]byte, error) {
-	v, err := newVault(key)
+	aead, err := newGCM(key)
 	if err != nil {
 		return nil, err
 	}
-	return v.Seal(plaintext, aad), nil
+	nonce := make([]byte, aead.NonceSize())
+	rand.Read(nonce)
+	out := append([]byte{sealVersion}, nonce...)
+	return aead.Seal(out, nonce, plaintext, aad), nil
 }
 
 func open(key, ciphertext, aad []byte) ([]byte, error) {
-	v, err := newVault(key)
+	aead, err := newGCM(key)
 	if err != nil {
 		return nil, err
 	}
-	return v.Open(ciphertext, aad)
+	ns := aead.NonceSize()
+	if len(ciphertext) < 1+ns+aead.Overhead() || ciphertext[0] != sealVersion {
+		return nil, ErrCorrupted
+	}
+	pt, err := aead.Open(nil, ciphertext[1:1+ns], ciphertext[1+ns:], aad)
+	if err != nil {
+		return nil, ErrCorrupted
+	}
+	return pt, nil
 }

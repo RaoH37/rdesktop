@@ -21,7 +21,6 @@ func newTestVault(t *testing.T) (*Vault, Envelope) {
 
 func TestUnlock(t *testing.T) {
 	v, env := newTestVault(t)
-	ct := v.SealString("bonjour", "ctx")
 
 	if _, err := Unlock("mauvais", env); !errors.Is(err, ErrWrongPassword) {
 		t.Fatalf("Unlock(mauvais) err = %v, attendu ErrWrongPassword", err)
@@ -30,14 +29,13 @@ func TestUnlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := v2.OpenString(ct, "ctx"); err != nil || got != "bonjour" {
-		t.Fatalf("OpenString = %q, %v", got, err)
+	if !bytes.Equal(v2.DatabaseKey(), v.DatabaseKey()) {
+		t.Fatal("clé de la base différente après déverrouillage")
 	}
 }
 
 func TestRewrapKeepsData(t *testing.T) {
 	v, _ := newTestVault(t)
-	ct := v.SealString("donnée", "ctx")
 
 	env2, err := v.Wrap("nouveau", testIter)
 	if err != nil {
@@ -50,25 +48,25 @@ func TestRewrapKeepsData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := v2.OpenString(ct, "ctx"); got != "donnée" {
-		t.Fatalf("données perdues après changement de mot de passe : %q", got)
+	if !bytes.Equal(v2.DatabaseKey(), v.DatabaseKey()) {
+		t.Fatal("clé de la base changée par le changement de mot de passe")
 	}
 }
 
-func TestSealRejectsWrongContextAndTampering(t *testing.T) {
+func TestDatabaseKey(t *testing.T) {
 	v, _ := newTestVault(t)
-	ct := v.SealString("x", "message:1:subject")
-
-	if _, err := v.OpenString(ct, "message:2:subject"); !errors.Is(err, ErrCorrupted) {
-		t.Fatal("un chiffré déplacé vers un autre contexte doit être rejeté")
-	}
-	ct[len(ct)-1] ^= 1
-	if _, err := v.OpenString(ct, "message:1:subject"); !errors.Is(err, ErrCorrupted) {
-		t.Fatal("un chiffré modifié doit être rejeté")
-	}
 	other, _ := newTestVault(t)
-	if _, err := other.OpenString(v.SealString("x", "c"), "c"); !errors.Is(err, ErrCorrupted) {
-		t.Fatal("une autre DEK ne doit pas déchiffrer")
+	k := v.DatabaseKey()
+	if len(k) != 32 || bytes.Equal(k, other.DatabaseKey()) || bytes.Equal(k, v.dek) {
+		t.Fatal("clé de la base : longueur, unicité ou séparation d'avec la DEK")
+	}
+}
+
+func TestWrappedKeyRejectsTampering(t *testing.T) {
+	_, env := newTestVault(t)
+	env.WrappedKey[len(env.WrappedKey)-1] ^= 1
+	if _, err := Unlock("secret", env); !errors.Is(err, ErrWrongPassword) {
+		t.Fatal("une DEK enveloppée modifiée doit être rejetée")
 	}
 }
 

@@ -12,15 +12,15 @@ func TestSavedSearches(t *testing.T) {
 		t.Fatalf("vide : %v, %v", l, err)
 	}
 	for _, s := range []SavedSearch{
-		{ID: "b", Name: []byte("n2"), Criteria: []byte("c2"), Created: 20},
-		{ID: "a", Name: []byte("n1"), Criteria: []byte("c1"), Created: 10},
+		{ID: "b", Name: "n2", Criteria: "c2", Created: 20},
+		{ID: "a", Name: "n1", Criteria: "c1", Created: 10},
 	} {
 		if err := m.PutSavedSearch(ctx, s); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// Remplacement : nom et critères changent, created reste.
-	if err := m.PutSavedSearch(ctx, SavedSearch{ID: "a", Name: []byte("n1bis"), Criteria: []byte("c1bis"), Created: 99}); err != nil {
+	if err := m.PutSavedSearch(ctx, SavedSearch{ID: "a", Name: "n1bis", Criteria: "c1bis", Created: 99}); err != nil {
 		t.Fatal(err)
 	}
 	l, err := m.ListSavedSearches(ctx)

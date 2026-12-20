@@ -12,9 +12,9 @@ func queueFixture(t *testing.T) (*Mailbox, context.Context) {
 	ctx := context.Background()
 	m := openTestMailbox(t)
 	if _, err := m.ReplaceFolders(ctx, []Folder{
-		{ID: "2", Name: []byte("n"), Count: 2, Unread: 1, ServerModSeq: 5},
-		{ID: "3", Name: []byte("n"), ServerModSeq: 5},
-		{ID: "257", Name: []byte("n"), ServerModSeq: 5},
+		{ID: "2", Name: "n", Count: 2, Unread: 1, ServerModSeq: 5},
+		{ID: "3", Name: "n", ServerModSeq: 5},
+		{ID: "257", Name: "n", ServerModSeq: 5},
 	}); err != nil {
 		t.Fatal(err)
 	}

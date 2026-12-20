@@ -168,17 +168,17 @@ VALUES (?, ?, ?, ?, ?)`, entityMessage, id, string(payload), StatusPending, now)
 	return changed, tx.Commit()
 }
 
-// QueueFolderColor enregistre tout de suite la couleur (chiffrée) d'un
-// dossier et ajoute son envoi à la file, dans une transaction. Une couleur
+// QueueFolderColor enregistre tout de suite la couleur d'un dossier ("#RRGGBB",
+// "1"…"9" ou "") et ajoute son envoi à la file, dans une transaction. Une couleur
 // pas encore envoyée est remplacée (une seule action par dossier). Faux si
 // le dossier n'existe pas.
-func (m *Mailbox) QueueFolderColor(ctx context.Context, folderID string, sealed []byte, now int64) (bool, error) {
+func (m *Mailbox) QueueFolderColor(ctx context.Context, folderID, color string, now int64) (bool, error) {
 	tx, err := m.sql.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, `UPDATE folders SET color = ? WHERE id = ?`, sealed, folderID)
+	res, err := tx.ExecContext(ctx, `UPDATE folders SET color = ? WHERE id = ?`, color, folderID)
 	if err != nil {
 		return false, err
 	}
@@ -199,7 +199,7 @@ VALUES (?, ?, ?, ?, ?)`, EntityFolder, folderID, colorPayload, StatusPending, no
 }
 
 // colorPayload : payload d'un changement de couleur (la couleur elle-même
-// reste chiffrée dans folders.color).
+// est relue dans folders.color à l'envoi).
 const colorPayload = `{"op":"color"}`
 
 // setFlag ajoute (set) ou retire le drapeau c de flags.

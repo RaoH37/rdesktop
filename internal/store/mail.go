@@ -6,12 +6,12 @@ import (
 	"strings"
 )
 
-// Folder est une ligne de la table folders. Name et Color sont chiffrés.
+// Folder est une ligne de la table folders.
 type Folder struct {
 	ID           string
 	ParentID     string
-	Name         []byte
-	Color        []byte // nil : pas encore connue (base d'avant la migration 4)
+	Name         string
+	Color        string // "#RRGGBB", "1"…"9" (palette) ou "" (aucune)
 	View         string
 	Flags        string
 	Unread       int
@@ -21,8 +21,8 @@ type Folder struct {
 	SyncedAt     int64 // ms ; 0 : jamais synchronisé
 }
 
-// Message est une ligne de la table messages. Subject, Sender, Recipients et
-// Fragment sont chiffrés. Date est en millisecondes depuis l'epoch.
+// Message est une ligne de la table messages. Date est en millisecondes
+// depuis l'epoch. Sender et Recipients sont du JSON (voir le schéma).
 // BodyRev vaut -1 quand le .eml n'est pas téléchargé.
 type Message struct {
 	ID         string
@@ -33,12 +33,12 @@ type Message struct {
 	Tags       string
 	ModSeq     int
 	Rev        int
-	Subject    []byte
-	Sender     []byte
-	Recipients []byte
-	Fragment   []byte
+	Subject    string
+	Sender     string
+	Recipients string
+	Fragment   string
 	BodyRev    int
-	Cc         []byte // Cc lus dans le .eml (chiffrés), nil s'il n'a pas été lu ; jamais écrit par UpsertMessages
+	Cc         *string // Cc lus dans le .eml (liste JSON), nil s'il n'a pas été lu ; jamais écrit par UpsertMessages
 }
 
 // HasBody indique si le .eml de la révision courante est stocké.
@@ -254,12 +254,6 @@ func (m *Mailbox) ListMessages(ctx context.Context, folderID string) ([]Message,
 	return m.queryMessages(ctx, `WHERE folder_id = ? ORDER BY date DESC, id`, folderID)
 }
 
-// ListAllMessages renvoie tous les messages de la boîte, du plus récent au
-// plus ancien (recherche en mémoire, après déchiffrement).
-func (m *Mailbox) ListAllMessages(ctx context.Context) ([]Message, error) {
-	return m.queryMessages(ctx, `ORDER BY date DESC, id`)
-}
-
 // ListTaggedMessages renvoie les messages qui portent le tag tagID (colonne
 // tags : ID séparés par des virgules), hors des dossiers exclude, du plus
 // récent au plus ancien.
@@ -366,14 +360,79 @@ SELECT id, rev FROM messages WHERE cc IS NULL AND body_rev = rev ORDER BY date D
 	return out, rows.Err()
 }
 
-// SetCc enregistre les Cc (chiffrés) lus dans le .eml de la révision rev ;
+// SetCc enregistre les Cc (liste JSON) lus dans le .eml de la révision rev ;
 // sans effet si le message a changé de révision entre-temps.
-func (m *Mailbox) SetCc(ctx context.Context, id string, rev int, cc []byte) error {
-	if cc == nil {
-		cc = []byte{} // NULL veut dire « pas encore lu »
-	}
+func (m *Mailbox) SetCc(ctx context.Context, id string, rev int, cc string) error {
 	_, err := m.sql.ExecContext(ctx, `UPDATE messages SET cc = ? WHERE id = ? AND rev = ?`, cc, id, rev)
 	return err
+}
+
+// MessageQuery : recherche de messages (SearchMessages). Les champs vides ne
+// filtrent rien.
+type MessageQuery struct {
+	// Match : expression FTS5 sur l'index plein texte (colonnes subject,
+	// sender, recipients, fragment), voir sync.Criteria.
+	Match          string
+	InFolders      []string // dans ces dossiers seulement (nil : tous)
+	ExceptFolders  []string // hors de ces dossiers
+	TagID          string
+	After, Before  int64 // ms ; date ≥ After, date < Before (0 : sans limite)
+	Unread         bool
+	Flagged        bool
+	WithAttachment bool
+}
+
+// SearchMessages renvoie, du plus récent au plus ancien, les messages qui
+// remplissent q.
+func (m *Mailbox) SearchMessages(ctx context.Context, q MessageQuery) ([]Message, error) {
+	var where []string
+	var args []any
+	in := func(col string, not bool, ids []string) {
+		op := " IN ("
+		if not {
+			op = " NOT IN ("
+		}
+		where = append(where, col+op+strings.TrimSuffix(strings.Repeat("?, ", len(ids)), ", ")+")")
+		for _, id := range ids {
+			args = append(args, id)
+		}
+	}
+	if q.Match != "" {
+		where = append(where, `num IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)`)
+		args = append(args, q.Match)
+	}
+	if q.InFolders != nil {
+		if len(q.InFolders) == 0 {
+			return nil, nil
+		}
+		in("folder_id", false, q.InFolders)
+	}
+	if len(q.ExceptFolders) > 0 {
+		in("folder_id", true, q.ExceptFolders)
+	}
+	if q.TagID != "" {
+		where = append(where, `(',' || tags || ',') LIKE ? ESCAPE '\'`)
+		args = append(args, "%,"+escapeLike(q.TagID)+",%")
+	}
+	if q.After > 0 {
+		where, args = append(where, `date >= ?`), append(args, q.After)
+	}
+	if q.Before > 0 {
+		where, args = append(where, `date < ?`), append(args, q.Before)
+	}
+	for _, f := range []struct {
+		on   bool
+		flag string
+	}{{q.Unread, "u"}, {q.Flagged, "f"}, {q.WithAttachment, "a"}} {
+		if f.on {
+			where, args = append(where, `instr(flags, ?) > 0`), append(args, f.flag)
+		}
+	}
+	clause := ""
+	if len(where) > 0 {
+		clause = "WHERE " + strings.Join(where, " AND ")
+	}
+	return m.queryMessages(ctx, clause+` ORDER BY date DESC, id`, args...)
 }
 
 type querier interface {

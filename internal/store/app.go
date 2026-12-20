@@ -52,7 +52,7 @@ type Account struct {
 
 // OpenApp ouvre (ou crée) app.db et applique ses migrations.
 func OpenApp(path string) (*App, error) {
-	d, err := openDB(path, appMigrations)
+	d, err := openDB(path, nil, appMigrations)
 	if err != nil {
 		return nil, err
 	}

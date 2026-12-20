@@ -154,14 +154,14 @@ func (s *Session) remote(ctx context.Context, renew bool) (appsync.Remote, error
 	return s.svc.Remote(s.Account.SOAPURL, tok, s.trace.Logger()), nil
 }
 
-// Folders renvoie les dossiers de la base locale, déchiffrés.
+// Folders renvoie les dossiers de la base locale.
 func (s *Session) Folders(ctx context.Context) ([]appsync.Folder, error) {
-	return appsync.LoadFolders(ctx, s.Mailbox, s.Vault)
+	return appsync.LoadFolders(ctx, s.Mailbox)
 }
 
 // Tags lit les tags depuis la base locale.
 func (s *Session) Tags(ctx context.Context) ([]appsync.Tag, error) {
-	return appsync.LoadTags(ctx, s.Mailbox, s.Vault)
+	return appsync.LoadTags(ctx, s.Mailbox)
 }
 
 // PendingActions : nombre d'actions locales pas encore envoyées au serveur
@@ -170,11 +170,11 @@ func (s *Session) PendingActions(ctx context.Context) (int, error) {
 	return s.Mailbox.CountPendingActions(ctx)
 }
 
-// Headers renvoie les en-têtes d'un dossier de la base locale, déchiffrés,
+// Headers renvoie les en-têtes d'un dossier de la base locale,
 // triés selon le paramétrage du dossier (FolderSort ; par défaut, du plus
 // récent au plus ancien).
 func (s *Session) Headers(ctx context.Context, folderID string) ([]appsync.Header, error) {
-	hs, err := appsync.LoadHeaders(ctx, s.Mailbox, s.Vault, folderID)
+	hs, err := appsync.LoadHeaders(ctx, s.Mailbox, folderID)
 	if err != nil {
 		return nil, err
 	}
@@ -189,5 +189,5 @@ func (s *Session) Headers(ctx context.Context, folderID string) ([]appsync.Heade
 // TagHeaders lit depuis la base locale les en-têtes des messages qui portent
 // le tag tagID (hors corbeille et spam).
 func (s *Session) TagHeaders(ctx context.Context, tagID string) ([]appsync.Header, error) {
-	return appsync.LoadTagHeaders(ctx, s.Mailbox, s.Vault, tagID)
+	return appsync.LoadTagHeaders(ctx, s.Mailbox, tagID)
 }

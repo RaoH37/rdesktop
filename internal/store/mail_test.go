@@ -9,7 +9,7 @@ import (
 
 func openTestMailbox(t *testing.T) *Mailbox {
 	t.Helper()
-	m, err := OpenMailbox(filepath.Join(t.TempDir(), "account.db"))
+	m, err := OpenMailbox(filepath.Join(t.TempDir(), "account.db"), testKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,8 +22,8 @@ func TestReplaceFolders(t *testing.T) {
 	m := openTestMailbox(t)
 
 	if _, err := m.ReplaceFolders(ctx, []Folder{
-		{ID: "2", ParentID: "1", Name: []byte("n2"), ServerModSeq: 10},
-		{ID: "257", ParentID: "1", Name: []byte("n257"), ServerModSeq: 20},
+		{ID: "2", ParentID: "1", Name: "n2", ServerModSeq: 10},
+		{ID: "257", ParentID: "1", Name: "n257", ServerModSeq: 20},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestReplaceFolders(t *testing.T) {
 
 	// 257 disparaît ; 2 change, sans perdre synced_modseq.
 	removed, err := m.ReplaceFolders(ctx, []Folder{
-		{ID: "2", ParentID: "1", Name: []byte("n2bis"), ServerModSeq: 11, Count: 1},
+		{ID: "2", ParentID: "1", Name: "n2bis", ServerModSeq: 11, Count: 1},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +64,7 @@ func TestMessages(t *testing.T) {
 	m := openTestMailbox(t)
 
 	msgs := []Message{
-		{ID: "1", FolderID: "2", Date: 100, Rev: 1, Subject: []byte("a")},
+		{ID: "1", FolderID: "2", Date: 100, Rev: 1, Subject: "a"},
 		{ID: "2", FolderID: "2", Date: 300, Rev: 1},
 		{ID: "3", FolderID: "2", Date: 200, Rev: 1},
 		{ID: "4", FolderID: "5", Date: 400, Rev: 1},
@@ -181,13 +181,19 @@ func TestMessageCc(t *testing.T) {
 		}
 		return ids
 	}
-	cc := func(id string) []byte {
+	cc := func(id string) *string {
 		t.Helper()
 		x, err := m.GetMessage(ctx, id)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return x.Cc
+	}
+	str := func(p *string) string {
+		if p == nil {
+			return "<nil>"
+		}
+		return *p
 	}
 	if ids := todo(); len(ids) != 0 {
 		t.Fatalf("sans .eml : %v", ids)
@@ -197,24 +203,96 @@ func TestMessageCc(t *testing.T) {
 	if ids := todo(); !slices.Equal(ids, []string{"2", "1"}) {
 		t.Fatalf("à lire : %v", ids)
 	}
-	if err := m.SetCc(ctx, "1", 1, []byte("cc")); err != nil {
+	if err := m.SetCc(ctx, "1", 1, "cc"); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.SetCc(ctx, "2", 1, nil); err != nil { // lu, sans Cc
+	if err := m.SetCc(ctx, "2", 1, ""); err != nil { // lu, sans Cc
 		t.Fatal(err)
 	}
-	if ids := todo(); len(ids) != 0 || string(cc("1")) != "cc" || cc("2") == nil {
-		t.Fatalf("après lecture : %v, %q, %v", ids, cc("1"), cc("2"))
+	if ids := todo(); len(ids) != 0 || str(cc("1")) != "cc" || cc("2") == nil {
+		t.Fatalf("après lecture : %v, %q, %v", ids, str(cc("1")), cc("2"))
 	}
-	if err := m.SetCc(ctx, "1", 7, []byte("autre")); err != nil || string(cc("1")) != "cc" {
-		t.Fatalf("autre révision : %q, %v", cc("1"), err)
+	if err := m.SetCc(ctx, "1", 7, "autre"); err != nil || str(cc("1")) != "cc" {
+		t.Fatalf("autre révision : %q, %v", str(cc("1")), err)
 	}
 	// Même révision (drapeaux changés) : Cc gardés ; nouvelle révision : à relire.
 	msgs[0].Flags, msgs[1].Rev = "u", 2
 	if err := m.UpsertMessages(ctx, msgs); err != nil {
 		t.Fatal(err)
 	}
-	if string(cc("1")) != "cc" || cc("2") != nil {
-		t.Fatalf("après mise à jour : %q, %v", cc("1"), cc("2"))
+	if str(cc("1")) != "cc" || cc("2") != nil {
+		t.Fatalf("après mise à jour : %q, %v", str(cc("1")), cc("2"))
+	}
+}
+
+// TestSearchMessages : index plein texte (accents, casse, préfixes, colonnes,
+// valeurs JSON seulement, mises à jour) et filtres en clair.
+func TestSearchMessages(t *testing.T) {
+	ctx := context.Background()
+	m := openTestMailbox(t)
+	msgs := []Message{
+		{ID: "1", FolderID: "2", Date: 100, Flags: "u", Tags: "64,65", Subject: "Réunion d'équipe",
+			Sender: `{"n":"Alice","e":"alice@example.test"}`, Recipients: `{"to":[{"e":"bob@example.test"}]}`},
+		{ID: "2", FolderID: "5", Date: 200, Flags: "fa", Subject: "Facture",
+			Sender: `{"e":"bob@example.test"}`, Fragment: "réunion reportée"},
+		{ID: "3", FolderID: "3", Date: 300, Subject: "reunion",
+			Sender: `{"e":"carol@example.test"}`},
+	}
+	if err := m.UpsertMessages(ctx, msgs); err != nil {
+		t.Fatal(err)
+	}
+	ids := func(q MessageQuery) []string {
+		t.Helper()
+		got, err := m.SearchMessages(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, x := range got {
+			ids = append(ids, x.ID)
+		}
+		return ids
+	}
+	for _, tc := range []struct {
+		q    MessageQuery
+		want []string
+	}{
+		{MessageQuery{}, []string{"3", "2", "1"}},
+		{MessageQuery{Match: `"REUNION"`}, []string{"3", "2", "1"}},
+		{MessageQuery{Match: `"reu"*`}, []string{"3", "2", "1"}},
+		{MessageQuery{Match: `{subject}: "réunion"`}, []string{"3", "1"}},
+		{MessageQuery{Match: `{sender}: "bob"*`}, []string{"2"}},
+		{MessageQuery{Match: `{recipients}: "bob"*`}, []string{"1"}},
+		{MessageQuery{Match: `"e"`}, nil}, // clé JSON, pas indexée
+		{MessageQuery{Match: `"reunion"`, ExceptFolders: []string{"3"}}, []string{"2", "1"}},
+		{MessageQuery{InFolders: []string{"2", "5"}}, []string{"2", "1"}},
+		{MessageQuery{InFolders: []string{}}, nil},
+		{MessageQuery{TagID: "65"}, []string{"1"}},
+		{MessageQuery{TagID: "6"}, nil},
+		{MessageQuery{After: 200}, []string{"3", "2"}},
+		{MessageQuery{Before: 200}, []string{"1"}},
+		{MessageQuery{Unread: true}, []string{"1"}},
+		{MessageQuery{Flagged: true, WithAttachment: true}, []string{"2"}},
+	} {
+		if got := ids(tc.q); !slices.Equal(got, tc.want) {
+			t.Errorf("%+v : %v, attendu %v", tc.q, got, tc.want)
+		}
+	}
+
+	// Cc lus dans le .eml : indexés avec les destinataires.
+	m.SetCc(ctx, "3", 0, `[{"n":"Dédé","e":"dede@example.test"}]`)
+	if got := ids(MessageQuery{Match: `{recipients}: "dede"`}); !slices.Equal(got, []string{"3"}) {
+		t.Errorf("Cc : %v", got)
+	}
+	// Objet modifié, message supprimé : l'index suit.
+	msgs[0].Subject, msgs[0].Rev = "Autre chose", 1
+	if err := m.UpsertMessages(ctx, msgs[:1]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.DeleteMessages(ctx, []string{"3"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(MessageQuery{Match: `"reunion"`}); !slices.Equal(got, []string{"2"}) {
+		t.Errorf("après modification : %v", got)
 	}
 }
