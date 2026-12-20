@@ -33,6 +33,7 @@ func (s *Service) newSession(ctx context.Context, acc store.Account, v *vault.Va
 	sess.level.Set(slog.LevelInfo)
 	sess.logger = applog.WithLevel(s.log(), &sess.level).With("account", acc.ID)
 	sess.loadSyncInterval(ctx)
+	sess.loadDomainColor(ctx)
 	if on, ok, err := mb.GetPref(ctx, PrefDirectDelete); err == nil && ok {
 		sess.directDel.Store(on == "1")
 	}

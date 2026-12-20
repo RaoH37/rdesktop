@@ -44,3 +44,21 @@ func TestFlowLayout(t *testing.T) {
 		t.Fatalf("objet masqué : %v", got)
 	}
 }
+
+func TestFlowLayoutMaxRows(t *testing.T) {
+	test.NewTempApp(t)
+	box := func() fyne.CanvasObject {
+		r := canvas.NewRectangle(nil)
+		r.SetMinSize(fyne.NewSize(100, 20))
+		return r
+	}
+	objs := []fyne.CanvasObject{box(), box(), box()}
+	l := &flowLayout{maxRows: 1}
+	l.Layout(objs, fyne.NewSize(250, 0))
+	if got := l.MinSize(objs).Height; got != 20 {
+		t.Fatalf("hauteur : %v", got)
+	}
+	if objs[1].Size().Width != 100 || !objs[2].Size().IsZero() {
+		t.Fatalf("tailles : %v %v", objs[1].Size(), objs[2].Size())
+	}
+}

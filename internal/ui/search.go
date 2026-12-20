@@ -174,6 +174,20 @@ func (h *homeScreen) openSearch(c appsync.Criteria, id string) {
 	h.loadHeaders()
 }
 
+// searchAddress : loupe d'un badge d'adresse ; messages dont l'expéditeur ou
+// un destinataire est cette adresse (le nom, à défaut d'adresse), hors
+// corbeille et spam. La popin de recherche n'est pas modifiée.
+func (h *homeScreen) searchAddress(a appsync.Address) {
+	q := a.Email
+	if q == "" {
+		q = a.Name
+	}
+	if q == "" {
+		return
+	}
+	h.openSearch(appsync.Criteria{Address: q}, "")
+}
+
 // leaveSearch : retour à un dossier ou à un tag.
 func (h *homeScreen) leaveSearch() {
 	if h.search == nil {

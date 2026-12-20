@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image/color"
+	"strings"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -24,11 +26,17 @@ type messageReader struct {
 	c    *controller
 	root fyne.CanvasObject
 
-	subject, from, date *widget.Label
-	toRow, ccRow        *recipientRow
-	notice              *widget.Label
-	attachments         *fyne.Container // pièces jointes, sous les destinataires
-	ov                  *overlay        // infobulles des pièces jointes (nil : aucune)
+	subject, date *widget.Label
+	fromRow       *recipientRow
+	toRow, ccRow  *recipientRow
+	notice        *widget.Label
+	attachments   *fyne.Container // pièces jointes, sous les destinataires
+	ov            *overlay        // infobulles des pièces jointes (nil : aucune)
+	// onAddress : loupe d'un badge de destinataire (recherche de l'adresse).
+	onAddress func(appsync.Address)
+	// domain, domainColor : domaine du compte et couleur de ses badges
+	// (account.Session.DomainColor), relus à l'ouverture d'un message.
+	domain, domainColor string
 	text                *widget.Label
 	scroll              *container.Scroll
 	hint                *widget.Label
@@ -39,15 +47,15 @@ type messageReader struct {
 
 func newMessageReader(c *controller) *messageReader {
 	r := &messageReader{
-		c:       c,
-		subject: widget.NewLabelWithStyle("", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		from:    widget.NewLabel(""), date: widget.NewLabel(""),
+		c:           c,
+		subject:     widget.NewLabelWithStyle("", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+		date:        widget.NewLabel(""),
 		notice:      widget.NewLabelWithStyle("", fyne.TextAlignLeading, fyne.TextStyle{Italic: true}),
 		attachments: container.NewStack(),
 		text:        widget.NewLabel(""),
 		hint:        widget.NewLabelWithStyle("Sélectionnez un message.", fyne.TextAlignCenter, fyne.TextStyle{Italic: true}),
 	}
-	for _, l := range []*widget.Label{r.subject, r.from, r.notice} {
+	for _, l := range []*widget.Label{r.subject, r.notice} {
 		l.Truncation = fyne.TextTruncateEllipsis
 	}
 	r.text.Wrapping = fyne.TextWrapWord
@@ -56,10 +64,19 @@ func newMessageReader(c *controller) *messageReader {
 		r.meta.Refresh()
 		r.body.Refresh()
 	}
-	r.toRow, r.ccRow = newRecipientRow("À", relayout), newRecipientRow("Cc", relayout)
+	search := func(a appsync.Address) {
+		if r.onAddress != nil {
+			r.onAddress(a)
+		}
+	}
+	r.fromRow = newRecipientRow("De", relayout, search)
+	r.toRow, r.ccRow = newRecipientRow("À", relayout, search), newRecipientRow("Cc", relayout, search)
+	for _, row := range []*recipientRow{r.fromRow, r.toRow, r.ccRow} {
+		row.accent = r.accent
+	}
 	r.meta = container.NewVBox(
 		r.subject,
-		container.NewBorder(nil, nil, widget.NewLabel("De :"), r.date, r.from),
+		container.NewBorder(nil, nil, nil, r.date, r.fromRow.row),
 		r.toRow.row,
 		r.ccRow.row,
 		r.attachments,
@@ -99,10 +116,11 @@ func (r *messageReader) open(sess *account.Session, h appsync.Header) {
 		return
 	}
 	r.id = h.ID
+	r.setAccent(sess)
 	r.subject.SetText(listSubject(h))
-	r.from.SetText(fullAddress(h.From))
+	r.fromRow.set(fromAddresses(h.From), true)
 	r.toRow.set(h.To, true)
-	r.setCc(h.Cc, true)
+	r.ccRow.set(h.Cc, true)
 	r.date.SetText(fullDate(h.Date))
 	r.text.SetText(h.Fragment)
 	r.setAttachments(nil)
@@ -139,6 +157,44 @@ func (r *messageReader) open(sess *account.Session, h appsync.Header) {
 		})
 }
 
+// setAccent relit le domaine du compte et la couleur de ses badges.
+func (r *messageReader) setAccent(sess *account.Session) {
+	r.domain, r.domainColor = "", ""
+	if sess != nil {
+		r.domain, r.domainColor = sess.Domain(), sess.DomainColor()
+	}
+}
+
+// accent : couleur du badge de a ; celle du compte si a est du même domaine
+// que lui, sinon aucune.
+func (r *messageReader) accent(a appsync.Address) color.Color {
+	if r.domain == "" || !strings.EqualFold(account.EmailDomain(a.Email), r.domain) {
+		return nil
+	}
+	if c, ok := parseFolderColor(r.domainColor); ok {
+		return c
+	}
+	return nil
+}
+
+// refreshAccent : couleur des badges changée (Propriétés du compte) ; les
+// lignes affichées sont redessinées, sans se replier.
+func (r *messageReader) refreshAccent(sess *account.Session) {
+	r.setAccent(sess)
+	for _, row := range []*recipientRow{r.fromRow, r.toRow, r.ccRow} {
+		row.set(row.addrs, false)
+	}
+	r.meta.Refresh()
+}
+
+// fromAddresses : l'expéditeur, sous forme de liste (vide s'il est inconnu).
+func fromAddresses(a appsync.Address) []appsync.Address {
+	if a == (appsync.Address{}) {
+		return nil
+	}
+	return []appsync.Address{a}
+}
+
 // setNotice affiche un avertissement, ou masque la ligne s'il est vide.
 func (r *messageReader) setNotice(s string) {
 	r.notice.SetText(s)
@@ -149,16 +205,6 @@ func (r *messageReader) setNotice(s string) {
 	}
 }
 
-// setCc affiche les Cc, ou masque la ligne ; reset : nouveau message.
-func (r *messageReader) setCc(cc []appsync.Address, reset bool) {
-	r.ccRow.set(cc, reset)
-	if len(cc) > 0 {
-		r.ccRow.row.Show()
-	} else {
-		r.ccRow.row.Hide()
-	}
-}
-
 // show affiche le message analysé. Les en-têtes du .eml complètent ceux de la
 // base (À et Cc complets, date d'envoi).
 func (r *messageReader) show(sess *account.Session, id string, msg *message.Message) {
@@ -166,7 +212,7 @@ func (r *messageReader) show(sess *account.Session, id string, msg *message.Mess
 		r.toRow.set(convertAddresses(msg.To), false)
 	}
 	if len(msg.Cc) > 0 {
-		r.setCc(convertAddresses(msg.Cc), false)
+		r.ccRow.set(convertAddresses(msg.Cc), false)
 	}
 	r.setNotice(readerNotice(msg))
 	text := msg.Text

@@ -26,6 +26,7 @@ type Criteria struct {
 	Text    string `json:"text,omitempty"`
 	From    string `json:"from,omitempty"`    // nom ou adresse de l'expéditeur
 	To      string `json:"to,omitempty"`      // nom ou adresse d'un destinataire (À ou Cc)
+	Address string `json:"address,omitempty"` // nom ou adresse de l'expéditeur ou d'un destinataire
 	Subject string `json:"subject,omitempty"` // dans l'objet
 	// FolderID : dossier ("" : tous, hors corbeille et spam sauf IncludeTrash).
 	FolderID     string `json:"folder,omitempty"`
@@ -75,7 +76,8 @@ func (c Criteria) Query(folders []Folder) store.MessageQuery {
 	}
 	var match []string
 	for _, f := range []struct{ column, text string }{
-		{"", c.Text}, {"sender", c.From}, {"recipients", c.To}, {"subject", c.Subject},
+		{"", c.Text}, {"sender", c.From}, {"recipients", c.To}, {"sender recipients", c.Address},
+		{"subject", c.Subject},
 	} {
 		match = append(match, ftsTerms(f.column, f.text)...)
 	}
@@ -84,7 +86,8 @@ func (c Criteria) Query(folders []Folder) store.MessageQuery {
 }
 
 // ftsTerms : un terme FTS5 par mot de text, cherché en début de mot
-// ("mot"*), dans column ("" : toutes les colonnes). Les mots sont des
+// ("mot"*), dans column ("" : toutes les colonnes ; plusieurs colonnes
+// séparées par des espaces : l'une ou l'autre). Les mots sont des
 // chaînes entre guillemets : aucun caractère n'est interprété par FTS5 ; un
 // mot sans lettre ni chiffre (« - ») est ignoré.
 func ftsTerms(column, text string) []string {

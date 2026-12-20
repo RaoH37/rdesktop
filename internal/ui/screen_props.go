@@ -4,9 +4,12 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/widget"
 )
@@ -61,12 +64,30 @@ func (h *homeScreen) showProperties() {
 		deleteMode.SetSelected(deleteModes[1])
 	}
 
+	accent := sess.DomainColor()
+	swatches := container.NewHBox()
+	var fillSwatches func()
+	fillSwatches = func() {
+		objs := []fyne.CanvasObject{}
+		for _, v := range domainColorChoices(sess.DomainColor()) {
+			objs = append(objs, newSwatch(v, v == accent, func() {
+				accent = v
+				fillSwatches()
+			}))
+		}
+		swatches.Objects = objs
+		swatches.Refresh()
+	}
+	fillSwatches()
+
 	items := []*widget.FormItem{
 		widget.NewFormItem("Synchroniser toutes les", interval),
 		widget.NewFormItem("Supprimer un message", deleteMode),
+		widget.NewFormItem("Badges de mon domaine", swatches),
 	}
 	items[0].HintText = "Les actions (lu, déplacer, supprimer…) partent aussitôt."
 	items[1].HintText = "Dans la corbeille, la suppression est toujours définitive."
+	items[2].HintText = "Adresses en @" + sess.Domain() + " dans le lecteur ; cercle vide : aucune couleur."
 
 	d := dialog.NewForm("Propriétés du compte", "Enregistrer", "Annuler", items, func(ok bool) {
 		if !ok {
@@ -74,7 +95,7 @@ func (h *homeScreen) showProperties() {
 		}
 		every := opts[interval.SelectedIndex()]
 		direct := deleteMode.Selected == deleteModes[1]
-		if every == sess.SyncInterval() && direct == sess.DirectDelete() {
+		if every == sess.SyncInterval() && direct == sess.DirectDelete() && accent == sess.DomainColor() {
 			return
 		}
 		background(10*time.Second,
@@ -85,7 +106,12 @@ func (h *homeScreen) showProperties() {
 					}
 				}
 				if direct != sess.DirectDelete() {
-					return struct{}{}, sess.SetDirectDelete(ctx, direct)
+					if err := sess.SetDirectDelete(ctx, direct); err != nil {
+						return struct{}{}, err
+					}
+				}
+				if accent != sess.DomainColor() {
+					return struct{}{}, sess.SetDomainColor(ctx, accent)
 				}
 				return struct{}{}, nil
 			},
@@ -93,8 +119,24 @@ func (h *homeScreen) showProperties() {
 				if err != nil {
 					dialog.ShowInformation("Propriétés du compte", userMessage(err), c.win)
 				}
+				if c.sess == sess {
+					h.preview.refreshAccent(sess)
+				}
 			})
 	}, c.win)
 	d.Resize(fyne.NewSize(460, 0))
 	d.Show()
+}
+
+// domainColorChoices : « aucune », les 9 couleurs de la palette, et la
+// couleur actuelle si elle est personnalisée (#rrggbb).
+func domainColorChoices(current string) []string {
+	values := []string{""}
+	for i := 1; i < len(folderPalette); i++ {
+		values = append(values, strconv.Itoa(i))
+	}
+	if strings.HasPrefix(current, "#") {
+		values = append(values, current)
+	}
+	return values
 }

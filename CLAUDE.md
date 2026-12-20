@@ -298,9 +298,16 @@ et la placer dans `testdata/`.
 - Bouton « Source » (un seul message sélectionné) : `.eml` brut dans une fenêtre à part (`screen_source.go`,
   `widget.TextGrid` avec `Scroll` activé, lignes préparées hors du thread UI), limité au premier Mio
   (`Session.MessageSource`), bouton « Copier ».
-- Lecteur, « À » et « Cc » : repliés sur une ligne tronquée, titre avec le nombre d'adresses (« À (5) : ») ; un clic
-  sur le titre ou la liste déplie une adresse par ligne (`recipientRow`, `internal/ui/recipients.go` ; au-delà de
-  10 adresses, la liste dépliée défile) ; un nouveau message replie.
+- Lecteur, « De », « À » et « Cc » : une adresse par badge (`addressBadge`, `internal/ui/badge.go` : pastille arrondie,
+  texte raccourci par « … » si trop large, petite loupe à droite). Repliée, seuls les badges qui tiennent sur une
+  ligne sont affichés (`flowLayout.maxRows`), titre avec le nombre d'adresses (« À (5) : ») ; un clic sur le titre
+  (lui seul) déplie tous les badges, à la ligne (`recipientRow`, `internal/ui/recipients.go` ; au-delà de 6 lignes,
+  ils défilent) ; un nouveau message replie ; une ligne sans adresse est masquée. La loupe (elle seule) lance une recherche locale de l'adresse en
+  expéditeur ou destinataire (`homeScreen.searchAddress`, critère `Criteria.Address`, FTS5 `{sender recipients}`,
+  aussi dans la popin : « De, À ou Cc ») ; la popin de recherche n'est pas modifiée.
+  Badges des adresses du domaine du compte (`Session.Domain`, comparaison exacte, sans sous-domaines) : fond et
+  bordure de la couleur choisie dans Fichier > « Propriétés du compte… » (préférence locale `domain_color` :
+  palette des dossiers "1"…"9", "#rrggbb" ou "" = aucune ; défaut bleu ; `Session.SetDomainColor`).
 - Pièces jointes : puces sous les destinataires, dans le bloc d'en-tête du lecteur (`attachmentChip`, nom raccourci,
   nom complet au survol, un clic = « Enregistrer… »).
 - Les pièces jointes ne sont jamais ouvertes automatiquement : seulement « Enregistrer… », déchiffrées
@@ -339,6 +346,8 @@ et la placer dans `testdata/`.
 - `layout.NewRowWrapLayout` garde la hauteur de sa première mise en page (elle ne suit pas un changement de
   largeur) : utiliser `flowLayout` (`internal/ui/flow.go`), qui recalcule la hauteur d'après la largeur et
   demande au parent de refaire sa mise en page (par `fyne.Do`, donc après la mise en page en cours).
+- `container.Scroll` mesure au moins 32 px de haut et un `NewVScroll` prend la largeur minimale de son contenu :
+  ne l'utiliser que si le défilement est nécessaire (`recipientRow.updateHeight`).
 - Pas de tooltip natif : utiliser `TooltipButton` (`internal/ui/tooltip.go`).
 - Pas de drag'n'drop entre widgets : `fyne.Draggable` + fantôme dans la couche `overlay` + test de la cible
   à la position absolue du pointeur (`internal/ui/dnd.go` pour la démo, `message_drag.go` pour les messages).

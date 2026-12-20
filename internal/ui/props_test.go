@@ -87,3 +87,12 @@ func TestDeleteQuestion(t *testing.T) {
 		}
 	}
 }
+
+func TestDomainColorChoices(t *testing.T) {
+	if got := domainColorChoices("3"); len(got) != 10 || got[0] != "" || got[9] != "9" {
+		t.Fatalf("palette : %v", got)
+	}
+	if got := domainColorChoices("#00aa00"); len(got) != 11 || got[10] != "#00aa00" {
+		t.Fatalf("personnalisée : %v", got)
+	}
+}

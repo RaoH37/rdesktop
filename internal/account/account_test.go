@@ -348,3 +348,36 @@ func TestDirectDeletePref(t *testing.T) {
 		t.Fatalf("retour à la corbeille : %v", err)
 	}
 }
+
+func TestDomainColorPref(t *testing.T) {
+	s, _ := newService(t)
+	ctx := context.Background()
+	sess := create(t, s, alice)
+	if sess.DomainColor() != DefaultDomainColor || sess.Domain() != "example.test" {
+		t.Fatalf("par défaut : %q, domaine %q", sess.DomainColor(), sess.Domain())
+	}
+	for _, bad := range []string{"0", "10", "#12345", "#zzzzzz", "rouge", "01"} {
+		if err := sess.SetDomainColor(ctx, bad); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("%q : %v", bad, err)
+		}
+	}
+	if err := sess.SetDomainColor(ctx, "#00aa00"); err != nil {
+		t.Fatal(err)
+	}
+	id := sess.Account.ID
+	sess.Close()
+	sess, err := s.Unlock(ctx, id, alice.Password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	if sess.DomainColor() != "#00aa00" {
+		t.Fatalf("après réouverture : %q", sess.DomainColor())
+	}
+	if err := sess.SetDomainColor(ctx, ""); err != nil || sess.DomainColor() != "" {
+		t.Fatalf("aucune : %q, %v", sess.DomainColor(), err)
+	}
+	if EmailDomain("Bob@Sub.Example.TEST") != "sub.example.test" || EmailDomain("bob") != "" {
+		t.Fatal("EmailDomain")
+	}
+}

@@ -30,16 +30,16 @@ type searchForm struct {
 	h   *homeScreen
 	dlg *dialog.CustomDialog
 
-	name, text, from, to, subject *widget.Entry
-	folder                        *widget.Select
-	folderIDs                     []string // ID par option de folder ("" : tous)
-	subfolders, trash             *widget.Check
-	tag                           *widget.Select
-	tagIDs                        []string // ID par option de tag ("" : tous)
-	after, before                 *widget.DateEntry
-	unread, flagged, attachment   *widget.Check
-	save                          *widget.Button
-	status                        *widget.Label
+	name, text, from, to, addr, subject *widget.Entry
+	folder                              *widget.Select
+	folderIDs                           []string // ID par option de folder ("" : tous)
+	subfolders, trash                   *widget.Check
+	tag                                 *widget.Select
+	tagIDs                              []string // ID par option de tag ("" : tous)
+	after, before                       *widget.DateEntry
+	unread, flagged, attachment         *widget.Check
+	save                                *widget.Button
+	status                              *widget.Label
 
 	// loadedID : recherche enregistrée chargée par « Modifier… » ; Enregistrer
 	// sous le même nom la remplace sans confirmation.
@@ -49,7 +49,7 @@ type searchForm struct {
 func newSearchForm(h *homeScreen) *searchForm {
 	f := &searchForm{h: h,
 		name: widget.NewEntry(), text: widget.NewEntry(), from: widget.NewEntry(),
-		to: widget.NewEntry(), subject: widget.NewEntry(),
+		to: widget.NewEntry(), addr: widget.NewEntry(), subject: widget.NewEntry(),
 		after: widget.NewDateEntry(), before: widget.NewDateEntry(),
 		subfolders: widget.NewCheck("Avec les sous-dossiers", nil),
 		trash:      widget.NewCheck("Avec la corbeille et le spam", nil),
@@ -62,12 +62,13 @@ func newSearchForm(h *homeScreen) *searchForm {
 	f.text.SetPlaceHolder("dans l'objet, les adresses ou l'extrait")
 	f.from.SetPlaceHolder("nom ou adresse")
 	f.to.SetPlaceHolder("nom ou adresse (À ou Cc)")
+	f.addr.SetPlaceHolder("nom ou adresse (De, À ou Cc)")
 	f.folder = widget.NewSelect(nil, func(string) { f.updateFolderChecks() })
 	f.tag = widget.NewSelect(nil, nil)
 	f.status.Hide()
 
 	// Entrée dans un champ de saisie : lance la recherche.
-	for _, e := range []*widget.Entry{f.name, f.text, f.from, f.to, f.subject, &f.after.Entry, &f.before.Entry} {
+	for _, e := range []*widget.Entry{f.name, f.text, f.from, f.to, f.addr, f.subject, &f.after.Entry, &f.before.Entry} {
 		e.OnSubmitted = func(string) { f.search() }
 	}
 	f.name.OnChanged = func(string) { f.updateSave() }
@@ -77,6 +78,7 @@ func newSearchForm(h *homeScreen) *searchForm {
 		widget.NewFormItem("Contient", f.text),
 		widget.NewFormItem("De", f.from),
 		widget.NewFormItem("À ou Cc", f.to),
+		widget.NewFormItem("De, À ou Cc", f.addr),
 		widget.NewFormItem("Objet", f.subject),
 		widget.NewFormItem("Dossier", container.NewVBox(f.folder, f.subfolders, f.trash)),
 		widget.NewFormItem("Tag", f.tag),
@@ -199,6 +201,7 @@ func (f *searchForm) set(name, id string, c appsync.Criteria) {
 	f.text.SetText(c.Text)
 	f.from.SetText(c.From)
 	f.to.SetText(c.To)
+	f.addr.SetText(c.Address)
 	f.subject.SetText(c.Subject)
 	f.selectFolder(c.FolderID)
 	f.subfolders.SetChecked(c.Subfolders)
@@ -225,7 +228,8 @@ func setDate(e *widget.DateEntry, d time.Time) {
 func (f *searchForm) criteria() (appsync.Criteria, error) {
 	c := appsync.Criteria{
 		Text: strings.TrimSpace(f.text.Text), From: strings.TrimSpace(f.from.Text),
-		To: strings.TrimSpace(f.to.Text), Subject: strings.TrimSpace(f.subject.Text),
+		To: strings.TrimSpace(f.to.Text), Address: strings.TrimSpace(f.addr.Text),
+		Subject:  strings.TrimSpace(f.subject.Text),
 		FolderID: f.selectedFolder(), TagID: f.selectedTag(),
 		Unread: f.unread.Checked, Flagged: f.flagged.Checked, Attachment: f.attachment.Checked,
 	}
