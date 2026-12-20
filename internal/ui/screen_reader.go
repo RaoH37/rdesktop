@@ -24,14 +24,15 @@ type messageReader struct {
 	c    *controller
 	root fyne.CanvasObject
 
-	subject, from, to, cc, date *widget.Label
-	ccRow                       *fyne.Container
-	notice                      *widget.Label
-	attachments                 *fyne.Container
-	text                        *widget.Label
-	scroll                      *container.Scroll
-	hint                        *widget.Label
-	meta, body                  *fyne.Container
+	subject, from, date *widget.Label
+	toRow, ccRow        *recipientRow
+	notice              *widget.Label
+	attachments         *fyne.Container // pièces jointes, sous les destinataires
+	ov                  *overlay        // infobulles des pièces jointes (nil : aucune)
+	text                *widget.Label
+	scroll              *container.Scroll
+	hint                *widget.Label
+	meta, body          *fyne.Container
 
 	id string // message affiché ("" : aucun)
 }
@@ -40,30 +41,34 @@ func newMessageReader(c *controller) *messageReader {
 	r := &messageReader{
 		c:       c,
 		subject: widget.NewLabelWithStyle("", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		from:    widget.NewLabel(""), to: widget.NewLabel(""), cc: widget.NewLabel(""), date: widget.NewLabel(""),
+		from:    widget.NewLabel(""), date: widget.NewLabel(""),
 		notice:      widget.NewLabelWithStyle("", fyne.TextAlignLeading, fyne.TextStyle{Italic: true}),
-		attachments: container.NewVBox(),
+		attachments: container.NewStack(),
 		text:        widget.NewLabel(""),
 		hint:        widget.NewLabelWithStyle("Sélectionnez un message.", fyne.TextAlignCenter, fyne.TextStyle{Italic: true}),
 	}
-	for _, l := range []*widget.Label{r.subject, r.from, r.to, r.cc, r.notice} {
+	for _, l := range []*widget.Label{r.subject, r.from, r.notice} {
 		l.Truncation = fyne.TextTruncateEllipsis
 	}
 	r.text.Wrapping = fyne.TextWrapWord
 	r.text.Selectable = true // copier une partie du texte
-	r.ccRow = container.NewBorder(nil, nil, widget.NewLabel("Cc :"), nil, r.cc)
+	relayout := func() {
+		r.meta.Refresh()
+		r.body.Refresh()
+	}
+	r.toRow, r.ccRow = newRecipientRow("À", relayout), newRecipientRow("Cc", relayout)
 	r.meta = container.NewVBox(
 		r.subject,
 		container.NewBorder(nil, nil, widget.NewLabel("De :"), r.date, r.from),
-		container.NewBorder(nil, nil, widget.NewLabel("À :"), nil, r.to),
-		r.ccRow,
+		r.toRow.row,
+		r.ccRow.row,
+		r.attachments,
 		r.notice,
 		widget.NewSeparator(),
 	)
 	// Le texte est au centre d'un Border : son retour à la ligne dispose de
-	// toute la largeur et ne chevauche rien. Les pièces jointes défilent
-	// avec le texte, après lui.
-	r.scroll = container.NewVScroll(container.NewVBox(r.text, r.attachments))
+	// toute la largeur et ne chevauche rien.
+	r.scroll = container.NewVScroll(r.text)
 	r.body = container.NewBorder(r.meta, nil, nil, nil, r.scroll)
 	r.root = container.NewStack(r.body, container.NewCenter(r.hint))
 	r.clear()
@@ -82,7 +87,7 @@ func (r *messageReader) showHint(text string) {
 	r.id = ""
 	r.meta.Hide()
 	r.text.SetText("")
-	r.attachments.RemoveAll()
+	r.setAttachments(nil)
 	r.hint.Show()
 	r.body.Refresh()
 }
@@ -96,11 +101,11 @@ func (r *messageReader) open(sess *account.Session, h appsync.Header) {
 	r.id = h.ID
 	r.subject.SetText(listSubject(h))
 	r.from.SetText(fullAddress(h.From))
-	r.to.SetText(addressList(h.To))
-	r.setCc(h.Cc)
+	r.toRow.set(h.To, true)
+	r.setCc(h.Cc, true)
 	r.date.SetText(fullDate(h.Date))
 	r.text.SetText(h.Fragment)
-	r.attachments.RemoveAll()
+	r.setAttachments(nil)
 	if h.HasBody {
 		r.setNotice("Ouverture…")
 	} else {
@@ -144,12 +149,13 @@ func (r *messageReader) setNotice(s string) {
 	}
 }
 
-func (r *messageReader) setCc(cc []appsync.Address) {
-	r.cc.SetText(addressList(cc))
+// setCc affiche les Cc, ou masque la ligne ; reset : nouveau message.
+func (r *messageReader) setCc(cc []appsync.Address, reset bool) {
+	r.ccRow.set(cc, reset)
 	if len(cc) > 0 {
-		r.ccRow.Show()
+		r.ccRow.row.Show()
 	} else {
-		r.ccRow.Hide()
+		r.ccRow.row.Hide()
 	}
 }
 
@@ -157,10 +163,10 @@ func (r *messageReader) setCc(cc []appsync.Address) {
 // base (À et Cc complets, date d'envoi).
 func (r *messageReader) show(sess *account.Session, id string, msg *message.Message) {
 	if len(msg.To) > 0 {
-		r.to.SetText(addressList(convertAddresses(msg.To)))
+		r.toRow.set(convertAddresses(msg.To), false)
 	}
 	if len(msg.Cc) > 0 {
-		r.setCc(convertAddresses(msg.Cc))
+		r.setCc(convertAddresses(msg.Cc), false)
 	}
 	r.setNotice(readerNotice(msg))
 	text := msg.Text
@@ -169,22 +175,45 @@ func (r *messageReader) show(sess *account.Session, id string, msg *message.Mess
 	}
 	r.text.SetText(text)
 
-	r.attachments.RemoveAll()
-	if len(msg.Attachments) > 0 {
-		r.attachments.Add(widget.NewSeparator())
-		for _, a := range msg.Attachments {
-			r.attachments.Add(r.attachmentRow(sess, id, a))
-		}
+	chips := make([]fyne.CanvasObject, len(msg.Attachments))
+	for i, a := range msg.Attachments {
+		chips[i] = r.attachmentChip(sess, id, a)
 	}
+	r.setAttachments(chips)
 	r.meta.Refresh()
 	r.body.Refresh()
 }
 
-func (r *messageReader) attachmentRow(sess *account.Session, id string, a message.Attachment) fyne.CanvasObject {
-	label := widget.NewLabel(attachmentLabel(a))
-	label.Truncation = fyne.TextTruncateEllipsis
-	save := widget.NewButton("Enregistrer…", func() { r.saveAttachment(sess, id, a) })
-	return container.NewBorder(nil, nil, nil, save, label)
+// setAttachments affiche les pièces jointes (une puce par pièce, à la ligne
+// quand la largeur manque) sous les destinataires, ou masque la ligne.
+func (r *messageReader) setAttachments(chips []fyne.CanvasObject) {
+	if len(chips) == 0 {
+		r.attachments.Objects = nil
+		r.attachments.Hide()
+		return
+	}
+	flow := &flowLayout{onHeight: func() {
+		// Hors de la mise en page en cours : le parent la refait avec la
+		// nouvelle hauteur.
+		fyne.Do(func() {
+			r.meta.Refresh()
+			r.body.Refresh()
+		})
+	}}
+	r.attachments.Objects = []fyne.CanvasObject{container.NewBorder(nil, nil,
+		widget.NewLabel("PJ :"), nil, container.New(flow, chips...))}
+	r.attachments.Show()
+	r.attachments.Refresh()
+}
+
+// attachmentChip : une pièce jointe, nom (raccourci) et taille ; un clic
+// propose de l'enregistrer, le survol donne le nom complet.
+func (r *messageReader) attachmentChip(sess *account.Session, id string, a message.Attachment) fyne.CanvasObject {
+	b := newTooltipButton(attachmentChipLabel(a), attachmentLabel(a)+" — cliquer pour enregistrer", r.ov,
+		func() { r.saveAttachment(sess, id, a) })
+	b.Icon = attachmentIcon(a.ContentType)
+	b.Importance = widget.LowImportance
+	return b
 }
 
 // saveAttachment écrit la pièce jointe, déchiffrée et décodée, à l'endroit

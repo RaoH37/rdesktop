@@ -6,6 +6,9 @@ import (
 	"strings"
 	"time"
 
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/theme"
+
 	"github.com/RaoH37/rdesktop/internal/message"
 	appsync "github.com/RaoH37/rdesktop/internal/sync"
 )
@@ -222,6 +225,36 @@ func humanSize(n int64) string {
 }
 
 // attachmentLabel : "📎 nom — taille", avec la mention des images intégrées.
+// maxChipName : longueur maximale (en caractères) du nom d'une pièce jointe
+// sur sa puce ; au-delà, le milieu est remplacé par « … » (l'extension reste).
+const maxChipName = 32
+
+// attachmentChipLabel : « nom (taille) », nom raccourci.
+func attachmentChipLabel(a message.Attachment) string {
+	name := a.Filename
+	if r := []rune(name); len(r) > maxChipName {
+		keep := maxChipName - 1
+		tail := keep / 3
+		name = string(r[:keep-tail]) + "…" + string(r[len(r)-tail:])
+	}
+	return name + " (" + humanSize(a.Size) + ")"
+}
+
+// attachmentIcon : icône d'après le type MIME.
+func attachmentIcon(contentType string) fyne.Resource {
+	switch kind, _, _ := strings.Cut(strings.ToLower(contentType), "/"); kind {
+	case "image":
+		return theme.FileImageIcon()
+	case "audio":
+		return theme.FileAudioIcon()
+	case "video":
+		return theme.FileVideoIcon()
+	case "text":
+		return theme.FileTextIcon()
+	}
+	return theme.FileApplicationIcon()
+}
+
 func attachmentLabel(a message.Attachment) string {
 	s := "📎 " + a.Filename + " — " + humanSize(a.Size)
 	if a.Inline {

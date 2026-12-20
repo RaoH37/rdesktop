@@ -110,6 +110,7 @@ func (c *controller) buildHome() *homeScreen {
 	}
 	h.empty = widget.NewLabelWithStyle("Synchronisation en cours…", fyne.TextAlignCenter, fyne.TextStyle{Italic: true})
 	h.preview = newMessageReader(c)
+	h.preview.ov = h.ov
 	h.actions = newMessageActions(h)
 
 	// Trois colonnes : dossiers, liste, lecteur (qui a besoin de hauteur).

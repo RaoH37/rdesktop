@@ -298,6 +298,11 @@ et la placer dans `testdata/`.
 - Bouton « Source » (un seul message sélectionné) : `.eml` brut dans une fenêtre à part (`screen_source.go`,
   `widget.TextGrid` avec `Scroll` activé, lignes préparées hors du thread UI), limité au premier Mio
   (`Session.MessageSource`), bouton « Copier ».
+- Lecteur, « À » et « Cc » : repliés sur une ligne tronquée, titre avec le nombre d'adresses (« À (5) : ») ; un clic
+  sur le titre ou la liste déplie une adresse par ligne (`recipientRow`, `internal/ui/recipients.go` ; au-delà de
+  10 adresses, la liste dépliée défile) ; un nouveau message replie.
+- Pièces jointes : puces sous les destinataires, dans le bloc d'en-tête du lecteur (`attachmentChip`, nom raccourci,
+  nom complet au survol, un clic = « Enregistrer… »).
 - Les pièces jointes ne sont jamais ouvertes automatiquement : seulement « Enregistrer… », déchiffrées
   et décodées vers le fichier choisi ; nom proposé nettoyé (`safeFilename` : pas de chemin).
 - Tests et fixtures : uniquement des données fictives (`alice@example.test`), jamais de vraies adresses.
@@ -331,6 +336,9 @@ et la placer dans `testdata/`.
   Le pilote de test ne se comporte pas ainsi : `test.TapCanvas` atteint la ligne de la liste et ne montre pas le défaut.
 - `widget.NewTextGrid()` ne défile pas par défaut (`Scroll = ScrollNone` depuis 2.6) : son contenu déborde
   sur les voisins ; mettre `grid.Scroll = fyne.ScrollBoth`.
+- `layout.NewRowWrapLayout` garde la hauteur de sa première mise en page (elle ne suit pas un changement de
+  largeur) : utiliser `flowLayout` (`internal/ui/flow.go`), qui recalcule la hauteur d'après la largeur et
+  demande au parent de refaire sa mise en page (par `fyne.Do`, donc après la mise en page en cours).
 - Pas de tooltip natif : utiliser `TooltipButton` (`internal/ui/tooltip.go`).
 - Pas de drag'n'drop entre widgets : `fyne.Draggable` + fantôme dans la couche `overlay` + test de la cible
   à la position absolue du pointeur (`internal/ui/dnd.go` pour la démo, `message_drag.go` pour les messages).

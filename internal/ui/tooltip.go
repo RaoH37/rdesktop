@@ -72,6 +72,9 @@ func (b *TooltipButton) Tapped(e *fyne.PointEvent) {
 }
 
 func (b *TooltipButton) show() {
+	if b.ov == nil || b.Tip == "" { // sans couche de survol (tests) : pas de bulle
+		return
+	}
 	text := canvas.NewText(b.Tip, theme.Color(theme.ColorNameForeground))
 	text.TextSize = theme.TextSize() * 0.9
 	pad := fyne.NewSize(8, 4)

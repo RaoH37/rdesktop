@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"fyne.io/fyne/v2/theme"
+
 	"slices"
 	"strings"
 	"testing"
@@ -99,5 +101,25 @@ func TestReaderTexts(t *testing.T) {
 	a := message.Attachment{Filename: "logo.png", Size: 12_000, Inline: true}
 	if got := attachmentLabel(a); got != "📎 logo.png — 12 Ko (intégrée au message)" {
 		t.Errorf("libellé = %q", got)
+	}
+}
+
+func TestAttachmentChip(t *testing.T) {
+	a := message.Attachment{Filename: "rapport.pdf", Size: 2_500_000}
+	if got := attachmentChipLabel(a); got != "rapport.pdf (2,5 Mo)" {
+		t.Errorf("court : %q", got)
+	}
+	a.Filename = "Compte-rendu de la réunion du comité de pilotage 2026.pdf"
+	got := attachmentChipLabel(a)
+	if got != "Compte-rendu de la ré…e 2026.pdf (2,5 Mo)" {
+		t.Errorf("long : %q", got)
+	}
+	for ct, want := range map[string]string{
+		"image/png": theme.FileImageIcon().Name(), "TEXT/plain": theme.FileTextIcon().Name(),
+		"application/pdf": theme.FileApplicationIcon().Name(), "": theme.FileApplicationIcon().Name(),
+	} {
+		if got := attachmentIcon(ct).Name(); got != want {
+			t.Errorf("%q : %s", ct, got)
+		}
 	}
 }
