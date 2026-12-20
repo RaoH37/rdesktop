@@ -171,9 +171,19 @@ func (s *Session) PendingActions(ctx context.Context) (int, error) {
 }
 
 // Headers renvoie les en-têtes d'un dossier de la base locale, déchiffrés,
-// du plus récent au plus ancien.
+// triés selon le paramétrage du dossier (FolderSort ; par défaut, du plus
+// récent au plus ancien).
 func (s *Session) Headers(ctx context.Context, folderID string) ([]appsync.Header, error) {
-	return appsync.LoadHeaders(ctx, s.Mailbox, s.Vault, folderID)
+	hs, err := appsync.LoadHeaders(ctx, s.Mailbox, s.Vault, folderID)
+	if err != nil {
+		return nil, err
+	}
+	f, err := s.FolderSort(ctx, folderID)
+	if err != nil {
+		return nil, err
+	}
+	SortHeaders(hs, f, s.Account.Email)
+	return hs, nil
 }
 
 // TagHeaders lit depuis la base locale les en-têtes des messages qui portent

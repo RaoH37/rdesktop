@@ -126,6 +126,10 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
    pas un tag supprimé. Un nom déjà pris localement est refusé avant la mise en file.
    Clic sur un tag : la liste montre ses messages, tous dossiers confondus sauf corbeille et spam
    (`Session.TagHeaders` → `store.ListTaggedMessages`, ID de tags en clair dans `messages.tags`).
+   Paramétrage de tri d'un dossier (vue du dossier) : date (récents/anciens d'abord), non lus et « je suis dans À »
+   en premier (`account.FolderSort`, préférence locale `sort:<id dossier>` d'account.db, jamais envoyée au serveur) ;
+   appliqué en mémoire après déchiffrement par `Session.Headers` (`account.SortHeaders`) ; « je » = l'adresse du
+   compte seulement (pas encore les alias ni les identités de `GetInfoRequest`). Pas de tri sur Cc (voir ci-dessous).
 3. Le moteur de sync (`internal/sync`, lancé par `Session.StartSync`, une passe toutes les N min,
    1 min après une erreur, ou sur `Session.SyncNow`) ; N = préférence `sync_interval` du compte
    (5 par défaut, 1 à 1440, Fichier > « Propriétés du compte… », `Session.SetSyncInterval`,
@@ -144,6 +148,11 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
      - **ensuite seulement** (sinon un déplacement passe pour une suppression) : si le nombre local ≠ `n`,
        liste des ID (mode IDS) et suppression locale des absents ; s'il en manque, parcours complet ;
      - `synced_modseq` = `i4ms` lu au début de la passe ;
+     - destinataires : sans `fetch`, la recherche ne renvoie que l'expéditeur ; `fetch=all` + `max=1` ajoute « À »
+       (adresses `e`, repli sur l'en-tête brut `_attrs`). **Carbonio ne renvoie jamais Cc dans une recherche**
+       (`GetMsgRequest` le donne, non utilisé : un appel par message) : Cc lus dans le `.eml` à son téléchargement
+       (et une fois pour les `.eml` déjà présents), colonne `messages.cc` chiffrée, que la lecture des en-têtes ne
+       touche pas (remise à NULL si la révision change) ;
      - `.eml` des `body_days` derniers jours : REST en flux → fichier temporaire chiffré → renommage ;
      - token refusé (`carbonio.ErrAuthExpired`) : reconnexion avec le mot de passe en mémoire, un seul nouvel essai ;
        mot de passe refusé : plus aucune tentative avant `UpdatePassword` (ne pas bloquer le compte).
@@ -168,16 +177,18 @@ dont l'utilisateur est l'auteur :
 pas de fork, pas de `replace` permanent) : **le signaler à l'utilisateur** avec la requête, les champs
 et la raison. Il fait la modification dans gosoap.
 Pour tester une modification locale de gosoap : un `go.work` non versionné qui pointe vers `../gosoap`.
-**État actuel** : `go.mod` demande gosoap v2.5.0 (publiée) ; le projet compile sans `go.work`
+**État actuel** : `go.mod` demande gosoap v2.5.1 (publiée) ; le projet compile sans `go.work`
 (à vérifier avec `GOWORK=off go build ./...` avant un commit qui touche aux appels gosoap).
 
-Fourni par gosoap v2.4.0 et v2.5.0 (à la demande de rdesktop) :
+Fourni par gosoap v2.4.0 à v2.5.1 (à la demande de rdesktop) :
 - `FolderResponse` : `Count` (`n`), `ImapModSeq` (`i4ms`, sans accès IMAP requis), `ImapUIDNext`, `ModifiedSequence`, `Revision` ;
 - `SearchRequest` : `ResultModeModseq` (remplit `MessageInfo.ModifiedSequence` et `Tags`), `ModifiedSinceQuery(n)` → `modseq:>n`, `limit` plafonné à 1000 par le serveur ;
 - REST en flux : `GetMessageContent(id)` (.eml), `GetAttachment(id, part)`, `UploadFile(name, type, r)` ;
 - session SOAP : `WithSoapSession(handler)` + `NoOpRequest` avec `Wait` (notifications created/modified/deleted) ;
 - `SaveDraftRequest` ; `RetryWaitingDuration` déprécié (aucun retry dans gosoap : à faire dans l'appli) ;
-- `TagActionRequest` (`NewTagActionSelector`, `WithName`, `WithColor`, `WithRGB`), depuis v2.5.0.
+- `TagActionRequest` (`NewTagActionSelector`, `WithName`, `WithColor`, `WithRGB`), depuis v2.5.0 ;
+- `SearchRequest` : `Fetch` (`FetchAll`…), `MaxInlinedLength` ; `MessageInfo.Headers` (`_attrs`) et `HeaderValues`
+  pour les en-têtes demandés (renvoyés seulement avec `Fetch`), depuis v2.5.1.
 
 Reste à faire dans gosoap : 2FA dans `AuthRequest` (reporté).
 

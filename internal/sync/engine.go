@@ -34,6 +34,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/mail"
 	"os"
 	"path/filepath"
 	"slices"
@@ -130,10 +131,54 @@ func (e *Engine) Run(ctx context.Context) (res Result, err error) {
 		return res, err
 	}
 	err = e.syncBodies(ctx, &res)
+	if err == nil {
+		err = e.syncCc(ctx)
+	}
 	if res.Bodies > 0 {
 		e.changed()
 	}
 	return res, err
+}
+
+// syncCc lit les Cc des .eml stockés qui ne l'ont pas encore été (téléchargés
+// avant la colonne messages.cc) ; les nouveaux le sont dès le téléchargement.
+func (e *Engine) syncCc(ctx context.Context) error {
+	refs, err := e.Mailbox.MessagesWithoutCc(ctx, 1_000_000)
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		if err := e.readCc(ctx, ref); err != nil {
+			return err
+		}
+	}
+	if len(refs) > 0 {
+		e.changedSoon()
+	}
+	return nil
+}
+
+// readCc lit l'en-tête Cc du .eml de ref et l'enregistre. Un .eml illisible
+// compte comme sans Cc (pas de nouvel essai à chaque passe) ; seule une
+// erreur de la base est renvoyée.
+func (e *Engine) readCc(ctx context.Context, ref store.MessageRef) error {
+	var cc []Address
+	if body, err := OpenBody(e.Vault, e.MailDir, ref.ID); err != nil {
+		e.log().Debug("Cc non lus", "msg_id", ref.ID, applog.Err(err))
+	} else {
+		msg, err := mail.ReadMessage(body)
+		if err != nil {
+			e.log().Debug("Cc non lus", "msg_id", ref.ID, applog.Err(err))
+		} else {
+			cc = carbonio.ParseAddressList(msg.Header["Cc"])
+		}
+		body.Close()
+	}
+	sealed, err := sealCc(e.Vault, ref.ID, cc)
+	if err != nil {
+		return err
+	}
+	return e.Mailbox.SetCc(ctx, ref.ID, ref.Rev, sealed)
 }
 
 func (e *Engine) syncHeaders(ctx context.Context, res *Result) error {
@@ -396,7 +441,10 @@ func (e *Engine) download(ctx context.Context, ref store.MessageRef) (err error)
 	if err := os.Rename(tmp.Name(), emlPath(e.MailDir, ref.ID)); err != nil {
 		return err
 	}
-	return e.Mailbox.SetBodyRev(ctx, ref.ID, ref.Rev)
+	if err := e.Mailbox.SetBodyRev(ctx, ref.ID, ref.Rev); err != nil {
+		return err
+	}
+	return e.readCc(ctx, ref)
 }
 
 // tmpPrefix : fichiers de téléchargement en cours, effacés au démarrage.

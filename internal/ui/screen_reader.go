@@ -154,8 +154,11 @@ func (r *messageReader) setCc(cc []appsync.Address) {
 }
 
 // show affiche le message analysé. Les en-têtes du .eml complètent ceux de la
-// base (Cc complet, date d'envoi).
+// base (À et Cc complets, date d'envoi).
 func (r *messageReader) show(sess *account.Session, id string, msg *message.Message) {
+	if len(msg.To) > 0 {
+		r.to.SetText(addressList(convertAddresses(msg.To)))
+	}
 	if len(msg.Cc) > 0 {
 		r.setCc(convertAddresses(msg.Cc))
 	}

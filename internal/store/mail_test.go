@@ -161,3 +161,60 @@ func TestListTaggedMessages(t *testing.T) {
 		t.Fatalf("joker LIKE interprété : %v", got)
 	}
 }
+
+func TestMessageCc(t *testing.T) {
+	ctx := context.Background()
+	m := openTestMailbox(t)
+	msgs := []Message{{ID: "1", FolderID: "2", Date: 100, Rev: 1}, {ID: "2", FolderID: "2", Date: 200, Rev: 1}}
+	if err := m.UpsertMessages(ctx, msgs); err != nil {
+		t.Fatal(err)
+	}
+	todo := func() []string {
+		t.Helper()
+		refs, err := m.MessagesWithoutCc(ctx, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, r := range refs {
+			ids = append(ids, r.ID)
+		}
+		return ids
+	}
+	cc := func(id string) []byte {
+		t.Helper()
+		x, err := m.GetMessage(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x.Cc
+	}
+	if ids := todo(); len(ids) != 0 {
+		t.Fatalf("sans .eml : %v", ids)
+	}
+	m.SetBodyRev(ctx, "1", 1)
+	m.SetBodyRev(ctx, "2", 1)
+	if ids := todo(); !slices.Equal(ids, []string{"2", "1"}) {
+		t.Fatalf("à lire : %v", ids)
+	}
+	if err := m.SetCc(ctx, "1", 1, []byte("cc")); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SetCc(ctx, "2", 1, nil); err != nil { // lu, sans Cc
+		t.Fatal(err)
+	}
+	if ids := todo(); len(ids) != 0 || string(cc("1")) != "cc" || cc("2") == nil {
+		t.Fatalf("après lecture : %v, %q, %v", ids, cc("1"), cc("2"))
+	}
+	if err := m.SetCc(ctx, "1", 7, []byte("autre")); err != nil || string(cc("1")) != "cc" {
+		t.Fatalf("autre révision : %q, %v", cc("1"), err)
+	}
+	// Même révision (drapeaux changés) : Cc gardés ; nouvelle révision : à relire.
+	msgs[0].Flags, msgs[1].Rev = "u", 2
+	if err := m.UpsertMessages(ctx, msgs); err != nil {
+		t.Fatal(err)
+	}
+	if string(cc("1")) != "cc" || cc("2") != nil {
+		t.Fatalf("après mise à jour : %q, %v", cc("1"), cc("2"))
+	}
+}

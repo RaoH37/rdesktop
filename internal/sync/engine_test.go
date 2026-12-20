@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/mail"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -169,7 +170,9 @@ func (s *fakeServer) Search(ctx context.Context, query string, offset, limit int
 	ms, more := page(s.match(query), offset, limit)
 	p := carbonio.Page{More: more}
 	for _, m := range ms {
-		p.Messages = append(p.Messages, *m)
+		hit := *m
+		hit.Cc = nil // comme Carbonio : pas de Cc dans une recherche (seulement dans le .eml)
+		p.Messages = append(p.Messages, hit)
 	}
 	return p, nil
 }
@@ -194,7 +197,11 @@ func (s *fakeServer) Content(ctx context.Context, id string) (io.ReadCloser, err
 	if !ok {
 		return nil, carbonio.ErrNotFound
 	}
-	return io.NopCloser(strings.NewReader("Subject: " + m.Subject + "\r\n\r\ncorps " + id)), nil
+	head := "Subject: " + m.Subject + "\r\n"
+	for _, a := range m.Cc {
+		head += "Cc: " + (&mail.Address{Name: a.Name, Address: a.Email}).String() + "\r\n"
+	}
+	return io.NopCloser(strings.NewReader(head + "\r\ncorps " + id)), nil
 }
 
 func (s *fakeServer) CreateFolder(ctx context.Context, parentID, name string) (carbonio.Folder, error) {
@@ -932,5 +939,64 @@ func TestHeaderTags(t *testing.T) {
 	}
 	if len(th) != 2 || th[0].ID != sent || th[0].Subject != "envoyé tagué" || th[1].ID != tagged {
 		t.Fatalf("tag 64 = %+v", th)
+	}
+}
+
+// Cc : absents des recherches (comme sur Carbonio), lus dans le .eml dès le
+// téléchargement ; .eml déjà présents relus une fois ; révision changée : relus.
+func TestCcFromEML(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	carol := carbonio.Address{Name: "Carol Dupont", Email: "carol@example.test"}
+	recent := f.srv.add("2", time.Hour, "récent")
+	old := f.srv.add("2", 90*24*time.Hour, "ancien")
+	plain := f.srv.add("2", 2*time.Hour, "sans copie")
+	f.srv.messages[recent].Cc = []carbonio.Address{carol, {Email: "dan@example.test"}}
+	f.srv.messages[old].Cc = []carbonio.Address{carol}
+	f.run(t)
+
+	cc := func(id string) []Address {
+		t.Helper()
+		hs, err := LoadHeaders(ctx, f.engine.Mailbox, f.engine.Vault, "2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range hs {
+			if h.ID == id {
+				return h.Cc
+			}
+		}
+		t.Fatalf("message %s absent", id)
+		return nil
+	}
+	if got := cc(recent); len(got) != 2 || got[0] != carol {
+		t.Fatalf("Cc du message récent = %+v", got)
+	}
+	if got := cc(old); got != nil {
+		t.Fatalf("Cc sans .eml = %+v", got)
+	}
+	if m, _ := f.engine.Mailbox.GetMessage(ctx, plain); m.Cc == nil || cc(plain) != nil {
+		t.Fatal("message sans copie : .eml non marqué comme lu")
+	}
+	if m, _ := f.engine.Mailbox.GetMessage(ctx, recent); bytes.Contains(m.Cc, []byte("carol")) {
+		t.Fatal("Cc stockés en clair")
+	}
+	if err := f.engine.FetchBody(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	if got := cc(old); len(got) != 1 || got[0] != carol {
+		t.Fatalf("Cc après téléchargement à la demande = %+v", got)
+	}
+
+	// .eml téléchargé avant la colonne cc : relu à la passe suivante.
+	if _, err := f.engine.Mailbox.SQL().Exec(`UPDATE messages SET cc = NULL WHERE id = ?`, recent); err != nil {
+		t.Fatal(err)
+	}
+	if cc(recent) != nil {
+		t.Fatal("Cc encore présents")
+	}
+	f.run(t)
+	if got := cc(recent); len(got) != 2 {
+		t.Fatalf("Cc relus = %+v", got)
 	}
 }

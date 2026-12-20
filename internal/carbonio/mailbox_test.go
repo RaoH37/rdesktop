@@ -115,7 +115,8 @@ func TestSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]any{"query": `inid:"2" modseq:>4900`, "resultMode": "MODSEQ",
-		"sortBy": "dateDesc", "types": "message", "limit": float64(MaxPageSize)}
+		"sortBy": "dateDesc", "types": "message", "limit": float64(MaxPageSize),
+		"fetch": "all", "max": float64(1)}
 	for k, v := range want {
 		if ms.last[k] != v {
 			t.Errorf("requête[%s] = %v, attendu %v", k, ms.last[k], v)
@@ -129,9 +130,30 @@ func TestSearch(t *testing.T) {
 		m.Subject != "Réunion de lundi" || !m.Date.Equal(time.UnixMilli(1765000000000)) {
 		t.Fatalf("message = %+v", m)
 	}
+	if h, _ := ms.last["header"].([]any); len(h) != 2 {
+		t.Errorf("en-têtes demandés = %v", ms.last["header"])
+	}
 	if m.From != (Address{Name: "Alice Martin", Email: "alice@example.test"}) ||
-		len(m.To) != 1 || m.To[0].Email != "carol@example.test" || len(m.Cc) != 1 {
+		len(m.To) != 1 || m.To[0].Email != "carol@example.test" || len(m.Cc) != 0 {
 		t.Fatalf("adresses = %+v / %+v / %+v", m.From, m.To, m.Cc)
+	}
+	// Destinataires absents de e : lus dans l'en-tête brut, mots encodés compris.
+	want2 := []Address{{Name: "Zélie Martin", Email: "zelie@example.test"}, {Email: "dan@example.test"}}
+	if m := page.Messages[1]; !slices.Equal(m.To, want2) {
+		t.Fatalf("À (en-tête) = %+v", m.To)
+	}
+}
+
+func TestParseAddressList(t *testing.T) {
+	got := ParseAddressList([]string{"Bob <bob@example.test>", "pas une adresse <",
+		"=?ISO-8859-1?Q?Andr=E9?= <andre@example.test>, =?KOI8-R?Q?x?= <ivan@example.test>"})
+	want := []Address{{Name: "Bob", Email: "bob@example.test"}, {Name: "André", Email: "andre@example.test"},
+		{Name: "x", Email: "ivan@example.test"}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("%+v", got)
+	}
+	if ParseAddressList(nil) != nil {
+		t.Fatal("aucun en-tête : adresses")
 	}
 }
 

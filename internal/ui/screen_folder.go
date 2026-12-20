@@ -13,6 +13,7 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
+	"github.com/RaoH37/rdesktop/internal/account"
 	appsync "github.com/RaoH37/rdesktop/internal/sync"
 )
 
@@ -36,7 +37,20 @@ type folderInfo struct {
 	children *widget.Label
 	colorTxt *widget.Label
 	swatches *fyne.Container
+
+	// Paramétrage de tri du dossier (account.FolderSort).
+	sortDate    *widget.RadioGroup
+	unreadFirst *widget.Check
+	toMeFirst   *widget.Check
+	sortGen     int  // lecture en cours du tri : seule la dernière s'applique
+	sortLoading bool // cases remplies par le code : ne rien enregistrer
 }
+
+// Choix de la date dans le paramétrage de tri.
+const (
+	sortNewestFirst = "Plus récents d'abord"
+	sortOldestFirst = "Plus anciens d'abord"
+)
 
 func newFolderInfo(h *homeScreen) *folderInfo {
 	v := &folderInfo{h: h, icon: widget.NewIcon(theme.FolderIcon()),
@@ -45,6 +59,11 @@ func newFolderInfo(h *homeScreen) *folderInfo {
 		children: widget.NewLabel(""), colorTxt: widget.NewLabel(""), swatches: container.NewHBox()}
 	v.title.SizeName = theme.SizeNameSubHeadingText
 	v.title.Truncation = fyne.TextTruncateEllipsis
+	changed := func(bool) { v.saveSort() }
+	v.sortDate = widget.NewRadioGroup([]string{sortNewestFirst, sortOldestFirst}, func(string) { v.saveSort() })
+	v.sortDate.Required = true
+	v.unreadFirst = widget.NewCheck("Non lus en premier", changed)
+	v.toMeFirst = widget.NewCheck("Je suis dans « À » en premier", changed)
 
 	form := widget.NewForm(
 		widget.NewFormItem("Messages", v.count),
@@ -58,6 +77,11 @@ func newFolderInfo(h *homeScreen) *folderInfo {
 		widget.NewSeparator(),
 		form,
 		container.NewPadded(v.swatches),
+		widget.NewSeparator(),
+		widget.NewLabelWithStyle("Paramétrage de tri", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+		widget.NewForm(widget.NewFormItem("Date", v.sortDate)),
+		v.unreadFirst,
+		v.toMeFirst,
 	))
 	return v
 }
@@ -79,7 +103,75 @@ func (v *folderInfo) show(id string) bool {
 	v.children.SetText(fmt.Sprint(len(t.children[id])))
 	v.colorTxt.SetText(colorText(f.Color))
 	v.setSwatches(f)
+	v.loadSort(id)
 	return true
+}
+
+// sortControls : les cases du paramétrage de tri.
+func (v *folderInfo) sortControls() []fyne.Disableable {
+	return []fyne.Disableable{v.sortDate, v.unreadFirst, v.toMeFirst}
+}
+
+// loadSort lit le tri du dossier id et remplit les cases (désactivées pendant
+// la lecture).
+func (v *folderInfo) loadSort(id string) {
+	v.sortGen++
+	gen, sess := v.sortGen, v.h.sess
+	if sess == nil { // pas de compte ouvert (tests de l'écran seul)
+		return
+	}
+	for _, c := range v.sortControls() {
+		c.Disable()
+	}
+	background(10*time.Second,
+		func(ctx context.Context) (account.FolderSort, error) { return sess.FolderSort(ctx, id) },
+		func(f account.FolderSort, err error) {
+			if v.h.c.sess != sess || gen != v.sortGen || v.folderID != id {
+				return
+			}
+			if err != nil {
+				dialog.ShowInformation("Paramétrage de tri", userMessage(err), v.h.c.win)
+				return
+			}
+			v.sortLoading = true
+			v.sortDate.SetSelected(sortNewestFirst)
+			if f.Ascending {
+				v.sortDate.SetSelected(sortOldestFirst)
+			}
+			v.unreadFirst.SetChecked(f.UnreadFirst)
+			v.toMeFirst.SetChecked(f.ToMeFirst)
+			v.sortLoading = false
+			for _, c := range v.sortControls() {
+				c.Enable()
+			}
+		})
+}
+
+// saveSort enregistre le tri choisi, puis relit la liste si elle montre ce dossier.
+func (v *folderInfo) saveSort() {
+	if v.sortLoading || v.folderID == "" || v.h.sess == nil {
+		return
+	}
+	f := account.FolderSort{
+		Ascending:   v.sortDate.Selected == sortOldestFirst,
+		UnreadFirst: v.unreadFirst.Checked,
+		ToMeFirst:   v.toMeFirst.Checked,
+	}
+	sess, id := v.h.sess, v.folderID
+	background(10*time.Second,
+		func(ctx context.Context) (struct{}, error) { return struct{}{}, sess.SetFolderSort(ctx, id, f) },
+		func(_ struct{}, err error) {
+			if v.h.c.sess != sess {
+				return
+			}
+			if err != nil {
+				dialog.ShowInformation("Paramétrage de tri", userMessage(err), v.h.c.win)
+				return
+			}
+			if v.h.folderID == id && v.h.tagID == "" {
+				v.h.loadHeaders()
+			}
+		})
 }
 
 // syncedText : « aujourd'hui à 14:32 », « hier à 09:05 », « 12/11/2026 à 18:00 », « jamais ».

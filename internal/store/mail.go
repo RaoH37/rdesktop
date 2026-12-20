@@ -38,6 +38,7 @@ type Message struct {
 	Recipients []byte
 	Fragment   []byte
 	BodyRev    int
+	Cc         []byte // Cc lus dans le .eml (chiffrés), nil s'il n'a pas été lu ; jamais écrit par UpsertMessages
 }
 
 // HasBody indique si le .eml de la révision courante est stocké.
@@ -186,7 +187,8 @@ ON CONFLICT(id) DO UPDATE SET
 	folder_id = excluded.folder_id, date = excluded.date, size = excluded.size,
 	flags = excluded.flags, tags = excluded.tags, modseq = excluded.modseq, rev = excluded.rev,
 	subject = excluded.subject, sender = excluded.sender,
-	recipients = excluded.recipients, fragment = excluded.fragment`)
+	recipients = excluded.recipients, fragment = excluded.fragment,
+	cc = CASE WHEN excluded.rev = messages.rev THEN messages.cc ELSE NULL END`)
 	if err != nil {
 		return err
 	}
@@ -238,12 +240,12 @@ func (m *Mailbox) DeleteMessages(ctx context.Context, ids []string) ([]string, e
 }
 
 const messageColumns = `id, folder_id, date, size, flags, tags, modseq, rev,
-	subject, sender, recipients, fragment, COALESCE(body_rev, -1)`
+	subject, sender, recipients, fragment, COALESCE(body_rev, -1), cc`
 
 func scanMessage(rows *sql.Rows) (Message, error) {
 	var x Message
 	err := rows.Scan(&x.ID, &x.FolderID, &x.Date, &x.Size, &x.Flags, &x.Tags, &x.ModSeq, &x.Rev,
-		&x.Subject, &x.Sender, &x.Recipients, &x.Fragment, &x.BodyRev)
+		&x.Subject, &x.Sender, &x.Recipients, &x.Fragment, &x.BodyRev, &x.Cc)
 	return x, err
 }
 
@@ -335,6 +337,36 @@ func (m *Mailbox) SetBodyRev(ctx context.Context, id string, rev int) error {
 		v = nil
 	}
 	_, err := m.sql.ExecContext(ctx, `UPDATE messages SET body_rev = ? WHERE id = ?`, v, id)
+	return err
+}
+
+// MessagesWithoutCc renvoie les messages dont le .eml de la révision courante
+// est stocké mais pas encore lu pour ses Cc (voir SetCc).
+func (m *Mailbox) MessagesWithoutCc(ctx context.Context, limit int) ([]MessageRef, error) {
+	rows, err := m.sql.QueryContext(ctx, `
+SELECT id, rev FROM messages WHERE cc IS NULL AND body_rev = rev ORDER BY date DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MessageRef
+	for rows.Next() {
+		var r MessageRef
+		if err := rows.Scan(&r.ID, &r.Rev); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// SetCc enregistre les Cc (chiffrés) lus dans le .eml de la révision rev ;
+// sans effet si le message a changé de révision entre-temps.
+func (m *Mailbox) SetCc(ctx context.Context, id string, rev int, cc []byte) error {
+	if cc == nil {
+		cc = []byte{} // NULL veut dire « pas encore lu »
+	}
+	_, err := m.sql.ExecContext(ctx, `UPDATE messages SET cc = ? WHERE id = ? AND rev = ?`, cc, id, rev)
 	return err
 }
 

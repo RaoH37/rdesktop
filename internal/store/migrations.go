@@ -157,6 +157,23 @@ CREATE TABLE tags (
 	count  INTEGER NOT NULL DEFAULT 0
 );`,
 	},
+	{
+		version: 7,
+		name:    "reread_recipients",
+		sql: `
+-- Les recherches ne demandaient pas les destinataires (recipients vide) :
+-- relecture complète de chaque dossier à la passe suivante.
+UPDATE folders SET synced_modseq = 0;`,
+	},
+	{
+		version: 8,
+		name:    "message_cc",
+		sql: `
+-- Destinataires en copie lus dans le .eml (Carbonio ne les donne pas dans une
+-- recherche), chiffrés (voir sync.sealCc). NULL : .eml pas encore lu ; remis à
+-- NULL quand la révision du message change.
+ALTER TABLE messages ADD COLUMN cc BLOB;`,
+	},
 }
 
 // migrate applique dans l'ordre les migrations pas encore enregistrées dans

@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net/http"
+	"net/mail"
 	"strconv"
 	"strings"
 	"time"
@@ -146,6 +148,13 @@ func (m *Mailbox) Search(ctx context.Context, query string, offset, limit int) (
 		offset, min(limit, MaxPageSize), query, func(r *zimbraMail.SearchRequest) {
 			r.Content.ResultMode = zimbraMail.ResultModeModseq
 			r.Content.SortBy = zimbraMail.SortByDateDesc
+			// Sans fetch, le serveur ne renvoie que l'expéditeur (e) et ignore
+			// les en-têtes demandés. fetch=all ajoute les destinataires « À » ;
+			// max=1 réduit le corps inclus à presque rien. Carbonio ne renvoie
+			// pas Cc dans une recherche : demandé quand même, au cas où.
+			r.Content.Fetch = zimbraMail.FetchAll
+			r.Content.MaxInlinedLength = 1
+			r.Content.Headers = []zimbraMail.AttributeName{{Name: "To"}, {Name: "Cc"}}
 		})
 	if err != nil {
 		return Page{}, mapMailError(ctx, err)
@@ -379,7 +388,38 @@ func convertMessage(mi zimbraMail.MessageInfo) Message {
 			msg.Cc = append(msg.Cc, a)
 		}
 	}
+	// Repli : en-têtes bruts, si les adresses analysées ne les donnent pas.
+	if len(msg.To) == 0 {
+		msg.To = ParseAddressList(mi.HeaderValues("To"))
+	}
+	if len(msg.Cc) == 0 {
+		msg.Cc = ParseAddressList(mi.HeaderValues("Cc"))
+	}
 	return msg
+}
+
+// ParseAddressList lit les adresses d'en-têtes To ou Cc (une valeur par
+// en-tête), mots encodés (=?UTF-8?…?=) compris. Jeu de caractères inconnu de
+// la stdlib : le nom reste encodé, l'adresse est gardée. Valeur illisible :
+// ignorée. Pas d'appel réseau (sert aussi aux .eml, voir sync).
+func ParseAddressList(values []string) []Address {
+	strict := mail.AddressParser{WordDecoder: new(mime.WordDecoder)}
+	lax := mail.AddressParser{WordDecoder: &mime.WordDecoder{
+		CharsetReader: func(_ string, r io.Reader) (io.Reader, error) { return r, nil },
+	}}
+	var out []Address
+	for _, v := range values {
+		list, err := strict.ParseList(v)
+		if err != nil {
+			if list, err = lax.ParseList(v); err != nil {
+				continue
+			}
+		}
+		for _, a := range list {
+			out = append(out, Address{Name: a.Name, Email: a.Address})
+		}
+	}
+	return out
 }
 
 // mapMailError complète mapError avec les cas des appels de boîte.

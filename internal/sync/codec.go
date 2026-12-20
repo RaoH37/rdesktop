@@ -234,7 +234,32 @@ func openHeader(v *vault.Vault, m store.Message) (Header, error) {
 		return h, fmt.Errorf("message %s, destinataires: %w", m.ID, err)
 	}
 	h.To, h.Cc = r.To, r.Cc
+	if len(h.Cc) == 0 && len(m.Cc) > 0 {
+		// Carbonio ne donne pas Cc dans une recherche : lus dans le .eml.
+		if h.Cc, err = openCc(v, m.ID, m.Cc); err != nil {
+			return h, fmt.Errorf("message %s, copie: %w", m.ID, err)
+		}
+	}
 	return h, nil
+}
+
+// sealCc chiffre les Cc lus dans le .eml (colonne messages.cc).
+func sealCc(v *vault.Vault, id string, cc []Address) ([]byte, error) {
+	raw, err := json.Marshal(cc)
+	if err != nil {
+		return nil, err
+	}
+	return v.Seal(raw, []byte(messageAAD(id, "cc"))), nil
+}
+
+func openCc(v *vault.Vault, id string, sealed []byte) ([]Address, error) {
+	raw, err := v.Open(sealed, []byte(messageAAD(id, "cc")))
+	if err != nil {
+		return nil, err
+	}
+	var cc []Address
+	err = json.Unmarshal(raw, &cc)
+	return cc, err
 }
 
 // LoadFolders lit et déchiffre les dossiers de la base locale.
