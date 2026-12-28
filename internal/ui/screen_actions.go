@@ -25,27 +25,21 @@ type messageActions struct {
 	h   *homeScreen
 	bar fyne.CanvasObject
 
-	read, flag, del, source *widget.Button
-	// Réponse, réponse à tous, transfert : icônes avec infobulle (barre étroite).
-	reply, replyAll, forward *TooltipButton
+	reply, replyAll, forward, read, flag, del *widget.Button
 }
 
 func newMessageActions(h *homeScreen) *messageActions {
 	a := &messageActions{h: h}
-	a.reply = newTooltipButton("", "Répondre", h.ov, func() { a.compose(replyOne) })
-	a.reply.Icon = theme.MailReplyIcon()
-	a.replyAll = newTooltipButton("", "Répondre à tous", h.ov, func() { a.compose(replyAll) })
-	a.replyAll.Icon = theme.MailReplyAllIcon()
-	a.forward = newTooltipButton("", "Transférer", h.ov, func() { a.compose(forward) })
-	a.forward.Icon = theme.MailForwardIcon()
+	a.reply = widget.NewButtonWithIcon("Répondre", theme.MailReplyIcon(), func() { a.compose(replyOne) })
+	a.replyAll = widget.NewButtonWithIcon("Répondre à tous", theme.MailReplyAllIcon(), func() { a.compose(replyAll) })
+	a.forward = widget.NewButtonWithIcon("Faire suivre", theme.MailForwardIcon(), func() { a.compose(forward) })
 	a.read = widget.NewButtonWithIcon("", theme.MailComposeIcon(), a.toggleRead)
 	a.flag = widget.NewButtonWithIcon("", theme.ConfirmIcon(), a.toggleFlag)
 	a.del = widget.NewButtonWithIcon("Supprimer", theme.DeleteIcon(), a.delete)
-	a.source = widget.NewButtonWithIcon("Source", theme.FileTextIcon(), a.h.showSource)
 	// Les boutons passent à la ligne quand la colonne est étroite (la largeur
 	// minimale de la fenêtre ne dépend pas de la barre).
 	flow := &flowLayout{}
-	a.bar = container.New(flow, a.reply, a.replyAll, a.forward, a.read, a.flag, a.del, a.source)
+	a.bar = container.New(flow, a.reply, a.replyAll, a.forward, a.read, a.flag, a.del)
 	flow.onHeight = func() {
 		fyne.Do(func() {
 			if h.reader != nil {
@@ -59,7 +53,7 @@ func newMessageActions(h *homeScreen) *messageActions {
 
 // update adapte les boutons au message sélectionné (nil : aucun).
 func (a *messageActions) update(m *appsync.Header) {
-	buttons := []*widget.Button{a.read, a.flag, a.del, a.source, &a.reply.Button, &a.replyAll.Button, &a.forward.Button}
+	buttons := []*widget.Button{a.reply, a.replyAll, a.forward, a.read, a.flag, a.del}
 	if m == nil {
 		a.read.SetText("Marquer non lu")
 		a.flag.SetText("Suivre")
@@ -71,8 +65,8 @@ func (a *messageActions) update(m *appsync.Header) {
 	for _, b := range buttons {
 		b.Enable()
 	}
-	if a.h.sel.len() > 1 { // source, réponse et transfert : un seul message
-		for _, b := range []*widget.Button{a.source, &a.reply.Button, &a.replyAll.Button, &a.forward.Button} {
+	if a.h.sel.len() > 1 { // réponse et transfert : un seul message
+		for _, b := range []*widget.Button{a.reply, a.replyAll, a.forward} {
 			b.Disable()
 		}
 	}
@@ -254,4 +248,49 @@ func (a *messageActions) compose(kind composeKind) {
 		}
 		h.c.openComposer(sess, c, "")
 	})
+}
+
+// messageMenu : clic droit sur un message de la liste. Un message hors de la
+// sélection devient la sélection (comme un clic) ; le menu agit ensuite sur
+// la sélection, comme la barre d'actions.
+func (h *homeScreen) messageMenu(m appsync.Header, pos fyne.Position) {
+	if !h.sel.has(m.ID) {
+		h.clickMessage(m.ID, false, false)
+	}
+	if h.current() == nil {
+		return
+	}
+	widget.ShowPopUpMenuAtPosition(h.actions.menu(), h.c.win.Canvas(), pos)
+}
+
+// menu : actions du menu contextuel de la liste, pour la sélection en cours
+// (réponse, transfert et source : un seul message).
+func (a *messageActions) menu() *fyne.Menu {
+	m := a.h.current()
+	single := m != nil && a.h.sel.len() == 1
+	item := func(label string, icon fyne.Resource, enabled bool, action func()) *fyne.MenuItem {
+		it := fyne.NewMenuItem(label, action)
+		it.Icon = icon
+		it.Disabled = !enabled
+		return it
+	}
+	read := "Marquer comme non lu"
+	if m != nil && m.Unread() {
+		read = "Marquer comme lu"
+	}
+	flag := "Suivre"
+	if m != nil && m.Flagged() {
+		flag = "Ne plus suivre"
+	}
+	return fyne.NewMenu("",
+		item("Répondre", theme.MailReplyIcon(), single, func() { a.compose(replyOne) }),
+		item("Répondre à tous", theme.MailReplyAllIcon(), single, func() { a.compose(replyAll) }),
+		item("Faire suivre", theme.MailForwardIcon(), single, func() { a.compose(forward) }),
+		fyne.NewMenuItemSeparator(),
+		item(read, theme.MailComposeIcon(), m != nil, a.toggleRead),
+		item(flag, theme.ConfirmIcon(), m != nil, a.toggleFlag),
+		item("Supprimer", theme.DeleteIcon(), m != nil, a.delete),
+		fyne.NewMenuItemSeparator(),
+		item("Afficher la source", theme.FileTextIcon(), single, a.h.showSource),
+	)
 }

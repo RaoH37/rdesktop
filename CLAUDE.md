@@ -140,6 +140,9 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
    Flèches haut/bas : message précédent/suivant (Maj : étend la sélection ; `homeScreen.moveSelection`).
    Touche Suppr (et Retour arrière sous macOS) = bouton « Supprimer » (`controller.typedKey`, par
    `Canvas.SetOnTypedKey` : seulement quand aucun champ n'a le focus et qu'aucune popin n'est ouverte).
+   Clic droit sur un message (`messageRow.TappedSecondary` → `homeScreen.messageMenu`, `messageActions.menu`) :
+   Répondre, Répondre à tous, Faire suivre, Marquer comme lu/non lu, Suivre/Ne plus suivre, Supprimer, Afficher la source ; un message hors
+   de la sélection devient la sélection, le menu agit comme la barre d'actions (réponse, transfert, source : un seul).
    Sélection multiple (Ctrl/Cmd+clic, Maj+clic) tenue par `msgSelection` (`internal/ui/selection.go`),
    pas par `widget.List` (sélection simple) : les lignes reçoivent les clics et lisent les touches
    (`desktop.Driver.CurrentKeyModifiers`). Déplacer : glisser-déposer sur un dossier
@@ -174,7 +177,7 @@ L'UI lit **toujours** depuis la base locale. Le réseau n'alimente que la base.
    (critères en JSON), `Session.SaveSearch`/`DeleteSearch`, jamais en file
    d'envoi. La popin est gardée entre deux ouvertures (Fermer ne vide pas le formulaire) ; Entrée dans un champ : Rechercher.
    **Rédaction et envoi** (bouton « Nouveau message » en haut de la colonne des dossiers ; Répondre, Répondre à tous,
-   Transférer : icônes de la barre d'actions, un seul message sélectionné) : fenêtre à part (`screen_compose.go`,
+   Faire suivre : boutons de la barre d'actions et menu du clic droit, un seul message sélectionné) : fenêtre à part (`screen_compose.go`,
    `controller.openComposer`, fermées avec la session) ; De (adresse du compte, pas encore les identités), À, Cc,
    Cci (`account.ParseAddresses`/`FormatAddresses`), Objet, texte brut (pas de HTML), pièces jointes (« Joindre un
    fichier… » ou fichiers glissés sur la fenêtre). Ctrl+Entrée (Cmd sous macOS) envoie (`composeEntry` : le champ
@@ -338,7 +341,7 @@ et la placer dans `testdata/`.
   et l'UI le signale. Couvrir le reste demanderait `golang.org/x/text` (demander avant).
 - Ouverture d'un message (`Session.OpenMessage`) : .eml local, sinon téléchargé à la demande et conservé
   chiffré. Un .eml altéré renvoie une erreur (jamais de contenu partiel affiché sans le dire).
-- Bouton « Source » (un seul message sélectionné) : `.eml` brut dans une fenêtre à part (`screen_source.go`,
+- « Afficher la source » (menu du clic droit sur un message, un seul sélectionné ; pas de bouton dans la barre) : `.eml` brut dans une fenêtre à part (`screen_source.go`,
   `widget.TextGrid` avec `Scroll` activé, lignes préparées hors du thread UI), limité au premier Mio
   (`Session.MessageSource`), bouton « Copier ».
 - Lecteur, « De », « À » et « Cc » : une adresse par badge (`addressBadge`, `internal/ui/badge.go` : pastille arrondie,

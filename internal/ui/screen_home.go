@@ -95,7 +95,11 @@ func (c *controller) buildHome() *homeScreen {
 
 	h.list = widget.NewList(
 		func() int { return len(h.headers) },
-		func() fyne.CanvasObject { return newMessageRow(h.tapMessage, h.dragMessage, h.endMessageDrag) },
+		func() fyne.CanvasObject {
+			r := newMessageRow(h.tapMessage, h.dragMessage, h.endMessageDrag)
+			r.onMenu = h.messageMenu
+			return r
+		},
 		func(i widget.ListItemID, o fyne.CanvasObject) {
 			m := h.headers[i]
 			o.(*messageRow).set(m, time.Now(), messageTagColor(m.Tags, h.tagColors), h.sel.has(m.ID))
@@ -628,8 +632,9 @@ type messageRow struct {
 	onTap         func(m appsync.Header)
 	onDrag        func(m appsync.Header, ev *fyne.DragEvent)
 	onDragEnd     func()
-	bg            *canvas.Rectangle // sélection, couleur du premier tag du message
-	from, subject *boldLabel        // gras si non lu
+	onMenu        func(m appsync.Header, pos fyne.Position) // clic droit
+	bg            *canvas.Rectangle                         // sélection, couleur du premier tag du message
+	from, subject *boldLabel                                // gras si non lu
 	date          *widget.Label
 	icons         [statusCount]*widget.Icon // états, à gauche de la date
 	iconBox, top  *fyne.Container
@@ -662,6 +667,13 @@ func (r *messageRow) CreateRenderer() fyne.WidgetRenderer {
 func (r *messageRow) Tapped(*fyne.PointEvent) {
 	if r.onTap != nil && r.msg.ID != "" {
 		r.onTap(r.msg)
+	}
+}
+
+// TappedSecondary : clic droit sur la ligne, menu des actions (messageMenu).
+func (r *messageRow) TappedSecondary(ev *fyne.PointEvent) {
+	if r.onMenu != nil && r.msg.ID != "" {
+		r.onMenu(r.msg, ev.AbsolutePosition)
 	}
 }
 
