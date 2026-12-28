@@ -411,7 +411,9 @@ et la placer dans `testdata/`.
 - Opérations lentes depuis l'UI : helper `background(timeout, work, done)` (`internal/ui/app.go`).
 - Vérifier un écran sans affichage : `fyne.io/fyne/v2/test` + `Canvas().Capture()` vers un PNG.
 - Aucune opération bloquante (réseau, grosse requête SQL) sur le thread UI.
-- Police : la police système est chargée au lancement. Une police variable ne rend pas le gras (limite connue).
+- Police : la police système est chargée au lancement. Une police variable ne rend pas le gras (limite connue) :
+  `boldLabel` (`internal/ui/boldlabel.go`, expéditeur et objet des non lus dans la liste) trace alors le texte deux fois,
+  décalé d'un pixel (faux gras, `themeHasBold`).
   Paramètres > Interface (`screen_settings.go`) : thème sombre / clair / fort contraste, police (familles .ttf/.otf :
   `fc-list` sous Linux, liste de polices courantes sous Windows et macOS) et taille du texte, appliqués tout de suite
   (`controller.applyUISettings` → nouveau `appTheme` → `Settings().SetTheme`).

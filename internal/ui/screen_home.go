@@ -624,24 +624,23 @@ func (h *homeScreen) current() *appsync.Header {
 // puis objet). Gras et pastille pour les non lus.
 type messageRow struct {
 	widget.BaseWidget
-	msg                 appsync.Header // message affiché (clic, glisser-déposer)
-	onTap               func(m appsync.Header)
-	onDrag              func(m appsync.Header, ev *fyne.DragEvent)
-	onDragEnd           func()
-	bg                  *canvas.Rectangle // sélection, couleur du premier tag du message
-	from, subject, date *widget.Label
-	icons               [statusCount]*widget.Icon // états, à gauche de la date
-	iconBox, top        *fyne.Container
+	msg           appsync.Header // message affiché (clic, glisser-déposer)
+	onTap         func(m appsync.Header)
+	onDrag        func(m appsync.Header, ev *fyne.DragEvent)
+	onDragEnd     func()
+	bg            *canvas.Rectangle // sélection, couleur du premier tag du message
+	from, subject *boldLabel        // gras si non lu
+	date          *widget.Label
+	icons         [statusCount]*widget.Icon // états, à gauche de la date
+	iconBox, top  *fyne.Container
 }
 
 func newMessageRow(onTap func(appsync.Header), onDrag func(appsync.Header, *fyne.DragEvent), onDragEnd func()) *messageRow {
 	// Date du modèle au plus large format : List dimensionne les lignes
 	// d'après le modèle.
 	r := &messageRow{onTap: onTap, onDrag: onDrag, onDragEnd: onDragEnd, bg: canvas.NewRectangle(color.Transparent),
-		from: widget.NewLabel(""), subject: widget.NewLabel(""), date: widget.NewLabel("00/00/0000")}
+		from: newBoldLabel(), subject: newBoldLabel(), date: widget.NewLabel("00/00/0000")}
 	r.bg.CornerRadius = theme.InputRadiusSize()
-	r.from.Truncation = fyne.TextTruncateEllipsis
-	r.subject.Truncation = fyne.TextTruncateEllipsis
 	for i := range r.icons {
 		r.icons[i] = widget.NewIcon(messageStatus(i).icon())
 		r.icons[i].Hide()
@@ -708,9 +707,8 @@ func (r *messageRow) set(h appsync.Header, now time.Time, tagColor string, selec
 	if h.Unread() {
 		from = "● " + from
 	}
-	r.from.TextStyle.Bold = h.Unread()
-	r.from.SetText(from)
-	r.subject.SetText(listSubject(h))
+	r.from.set(from, h.Unread())
+	r.subject.set(listSubject(h), h.Unread())
 	r.date.SetText(listDate(h.Date, now))
 	var on [statusCount]bool
 	for _, s := range messageStatuses(h) {

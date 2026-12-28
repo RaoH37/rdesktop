@@ -110,6 +110,25 @@ type appTheme struct {
 
 var _ fyne.Theme = (*appTheme)(nil)
 
+// hasBold : la police a un vrai gras (faux si le gras a dû reprendre la
+// police normale, cas d'une police variable).
+func (t *appTheme) hasBold() bool {
+	return t.regular == nil || t.bold != t.regular
+}
+
+// themeHasBold : le thème de l'appli rend le gras (vrai pour un autre thème,
+// comme celui des tests).
+func themeHasBold() bool {
+	app := fyne.CurrentApp()
+	if app == nil {
+		return true
+	}
+	if t, ok := app.Settings().Theme().(*appTheme); ok {
+		return t.hasBold()
+	}
+	return true
+}
+
 // newAppTheme construit le thème de s et charge ses polices (fichiers
 // système, voir fonts_*.go : peut lancer fc-match, donc hors du thread UI
 // après le démarrage). Police introuvable : la police intégrée à Fyne prend
