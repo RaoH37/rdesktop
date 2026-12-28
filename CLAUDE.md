@@ -336,6 +336,15 @@ et la placer dans `testdata/`.
 - **Repli actuel, sans dépendance** (`internal/message`, choix de l'utilisateur en attendant `x/net/html`) :
   un mail uniquement HTML est réduit à son texte (balises, scripts, styles, commentaires retirés ;
   rien n'est chargé). L'UI le signale.
+- **Liens cliquables** (option du compte, désactivée par défaut : Fichier > « Propriétés du compte… », préférence
+  locale `clickable_links`, `Session.SetClickableLinks`) : `message.Message.Links` (plages d'octets de `Text`,
+  http/https seulement) = adresses écrites (`http://`, `https://`, `www.`, ponctuation finale retirée) et liens
+  `<a href>` du HTML réduit (repères U+E000/U+E001 pendant la réduction, situés dans le texte par le rang des
+  caractères non blancs : le texte est **identique** à celui d'avant l'option). Option active : corps en
+  `widget.RichText` (non sélectionnable dans Fyne), bouton « Sélectionner le texte » / « Afficher les liens »
+  (retour aux liens à chaque message) ; clic = confirmation avec l'adresse réelle, alerte si le texte du lien est
+  une autre adresse (`linkWarning`), « Copier l'adresse », puis `App.OpenURL`. Option inactive : `widget.Label`
+  sélectionnable, sans liens. Pas de liens réseau (`file:`, `smb:`, `\\serveur`) : écartés par l'utilisateur.
 - **Jeux de caractères** : la stdlib ne connaît que l'UTF-8. UTF-8/ASCII, ISO-8859-1/Windows-1252 et
   ISO-8859-15 sont décodés à la main (`internal/message/charset.go`) ; les autres donnent des U+FFFD,
   et l'UI le signale. Couvrir le reste demanderait `golang.org/x/text` (demander avant).

@@ -17,6 +17,7 @@ import (
 	"net/mail"
 	"net/textproto"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -61,6 +62,9 @@ type Message struct {
 	FromHTML    bool      // Text vient d'un corps HTML réduit au texte
 	Truncated   bool      // Text a été coupé à MaxText
 	Unsupported bool      // jeu de caractères non géré : caractères remplacés
+	// Links : liens http(s) du texte (adresses écrites, liens du HTML), triés ;
+	// l'UI ne les rend cliquables que si le compte le demande.
+	Links       []Link
 	Attachments []Attachment
 }
 
@@ -87,11 +91,13 @@ func Parse(r io.Reader) (*Message, error) {
 	if err := w.entity(textproto.MIMEHeader(m.Header), m.Body, "", 0, ""); err != nil {
 		return nil, err
 	}
+	var anchors []Link
 	switch {
 	case len(w.plain) > 0:
 		msg.Text = tidyBody(strings.Join(w.plain, "\n\n"))
 	case len(w.html) > 0:
-		msg.Text, msg.FromHTML = htmlToText(strings.Join(w.html, "\n")), true
+		msg.Text, anchors = htmlToText(strings.Join(w.html, "\n"))
+		msg.FromHTML = true
 	}
 	if len(msg.Text) > MaxText {
 		cut := MaxText
@@ -99,7 +105,9 @@ func Parse(r io.Reader) (*Message, error) {
 			cut--
 		}
 		msg.Text, msg.Truncated = msg.Text[:cut], true
+		anchors = slices.DeleteFunc(anchors, func(l Link) bool { return l.End > cut })
 	}
+	msg.Links = findLinks(msg.Text, anchors)
 	return msg, nil
 }
 

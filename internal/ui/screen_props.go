@@ -80,14 +80,19 @@ func (h *homeScreen) showProperties() {
 	}
 	fillSwatches()
 
+	links := widget.NewCheck("Rendre les liens cliquables", nil)
+	links.SetChecked(sess.ClickableLinks())
+
 	items := []*widget.FormItem{
 		widget.NewFormItem("Synchroniser toutes les", interval),
 		widget.NewFormItem("Supprimer un message", deleteMode),
 		widget.NewFormItem("Badges de mon domaine", swatches),
+		widget.NewFormItem("Liens des messages", links),
 	}
 	items[0].HintText = "Les actions (lu, déplacer, supprimer…) partent aussitôt."
 	items[1].HintText = "Dans la corbeille, la suppression est toujours définitive."
 	items[2].HintText = "Adresses en @" + sess.Domain() + " dans le lecteur ; cercle vide : aucune couleur."
+	items[3].HintText = "Adresse affichée avant l'ouverture ; texte sélectionnable sur demande."
 	remember := c.rememberCheck(sess.Remembered())
 	if c.svc.RememberAvailable() {
 		item := widget.NewFormItem("Connexion", remember)
@@ -102,8 +107,9 @@ func (h *homeScreen) showProperties() {
 		every := opts[interval.SelectedIndex()]
 		direct := deleteMode.Selected == deleteModes[1]
 		keep := remember.Checked
+		clickable := links.Checked
 		if every == sess.SyncInterval() && direct == sess.DirectDelete() && accent == sess.DomainColor() &&
-			(remember.Hidden || keep == sess.Remembered()) {
+			clickable == sess.ClickableLinks() && (remember.Hidden || keep == sess.Remembered()) {
 			return
 		}
 		background(3*time.Minute, // le trousseau peut demander son mot de passe
@@ -123,6 +129,11 @@ func (h *homeScreen) showProperties() {
 						return struct{}{}, err
 					}
 				}
+				if clickable != sess.ClickableLinks() {
+					if err := sess.SetClickableLinks(ctx, clickable); err != nil {
+						return struct{}{}, err
+					}
+				}
 				switch {
 				case remember.Hidden || keep == sess.Remembered():
 				case keep:
@@ -138,6 +149,7 @@ func (h *homeScreen) showProperties() {
 				}
 				if c.sess == sess {
 					h.preview.refreshAccent(sess)
+					h.preview.refreshLinks(sess)
 				}
 			})
 	}, c.win)

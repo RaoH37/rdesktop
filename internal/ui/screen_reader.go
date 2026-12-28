@@ -37,12 +37,21 @@ type messageReader struct {
 	// domain, domainColor : domaine du compte et couleur de ses badges
 	// (account.Session.DomainColor), relus à l'ouverture d'un message.
 	domain, domainColor string
-	text                *widget.Label
+	text                *widget.Label    // corps sélectionnable (sans liens)
+	rich                *widget.RichText // corps avec liens cliquables
+	linkMode            *widget.Button   // bascule liens / sélection du texte
 	scroll              *container.Scroll
 	hint                *widget.Label
 	meta, body          *fyne.Container
 
 	id string // message affiché ("" : aucun)
+	// Corps affiché et ses liens ; links : préférence du compte
+	// (account.Session.ClickableLinks) ; selecting : l'utilisateur a demandé
+	// le texte sélectionnable pour ce message.
+	bodyText  string
+	bodyLinks []message.Link
+	links     bool
+	selecting bool
 }
 
 func newMessageReader(c *controller) *messageReader {
@@ -53,6 +62,7 @@ func newMessageReader(c *controller) *messageReader {
 		notice:      widget.NewLabelWithStyle("", fyne.TextAlignLeading, fyne.TextStyle{Italic: true}),
 		attachments: container.NewStack(),
 		text:        widget.NewLabel(""),
+		rich:        widget.NewRichText(),
 		hint:        widget.NewLabelWithStyle("Sélectionnez un message.", fyne.TextAlignCenter, fyne.TextStyle{Italic: true}),
 	}
 	for _, l := range []*widget.Label{r.subject, r.notice} {
@@ -60,6 +70,14 @@ func newMessageReader(c *controller) *messageReader {
 	}
 	r.text.Wrapping = fyne.TextWrapWord
 	r.text.Selectable = true // copier une partie du texte
+	r.rich.Wrapping = fyne.TextWrapWord
+	r.rich.Hide()
+	r.linkMode = widget.NewButton("", func() {
+		r.selecting = !r.selecting
+		r.renderBody()
+	})
+	r.linkMode.Importance = widget.LowImportance
+	r.linkMode.Hide()
 	relayout := func() {
 		r.meta.Refresh()
 		r.body.Refresh()
@@ -81,11 +99,12 @@ func newMessageReader(c *controller) *messageReader {
 		r.ccRow.row,
 		r.attachments,
 		r.notice,
+		container.NewHBox(r.linkMode),
 		widget.NewSeparator(),
 	)
 	// Le texte est au centre d'un Border : son retour à la ligne dispose de
 	// toute la largeur et ne chevauche rien.
-	r.scroll = container.NewVScroll(r.text)
+	r.scroll = container.NewVScroll(container.NewStack(r.text, r.rich))
 	r.body = container.NewBorder(r.meta, nil, nil, nil, r.scroll)
 	r.root = container.NewStack(r.body, container.NewCenter(r.hint))
 	r.clear()
@@ -103,7 +122,7 @@ func (r *messageReader) showHint(text string) {
 	r.hint.SetText(text)
 	r.id = ""
 	r.meta.Hide()
-	r.text.SetText("")
+	r.setBody("", nil)
 	r.setAttachments(nil)
 	r.hint.Show()
 	r.body.Refresh()
@@ -122,7 +141,8 @@ func (r *messageReader) open(sess *account.Session, h appsync.Header) {
 	r.toRow.set(h.To, true)
 	r.ccRow.set(h.Cc, true)
 	r.date.SetText(fullDate(h.Date))
-	r.text.SetText(h.Fragment)
+	r.links, r.selecting = sess != nil && sess.ClickableLinks(), false
+	r.setBody(h.Fragment, nil)
 	r.setAttachments(nil)
 	if h.HasBody {
 		r.setNotice("Ouverture…")
@@ -219,7 +239,7 @@ func (r *messageReader) show(sess *account.Session, id string, msg *message.Mess
 	if text == "" {
 		text = "(message sans texte)"
 	}
-	r.text.SetText(text)
+	r.setBody(text, msg.Links)
 
 	chips := make([]fyne.CanvasObject, len(msg.Attachments))
 	for i, a := range msg.Attachments {
@@ -301,4 +321,52 @@ func convertAddresses(as []message.Address) []appsync.Address {
 		out[i] = appsync.Address{Name: a.Name, Email: a.Email}
 	}
 	return out
+}
+
+// setBody affiche le corps text ; ses liens sont cliquables si le compte le
+// demande (sinon, texte sélectionnable comme sans l'option).
+func (r *messageReader) setBody(text string, links []message.Link) {
+	r.bodyText, r.bodyLinks = text, links
+	r.renderBody()
+}
+
+// renderBody : liens cliquables (RichText) ou texte sélectionnable (Label),
+// selon la préférence du compte et le bouton du lecteur.
+func (r *messageReader) renderBody() {
+	withLinks := r.links && len(r.bodyLinks) > 0
+	if withLinks && !r.selecting {
+		r.rich.Segments = linkSegments(r.bodyText, r.bodyLinks, r.c.confirmLink)
+		r.rich.Refresh()
+		r.text.SetText("")
+		r.text.Hide()
+		r.rich.Show()
+	} else {
+		r.rich.Segments = nil
+		r.rich.Hide()
+		r.text.SetText(r.bodyText)
+		r.text.Show()
+	}
+	switch {
+	case !withLinks:
+		r.linkMode.Hide()
+	case r.selecting:
+		r.linkMode.SetText("Afficher les liens")
+		r.linkMode.Show()
+	default:
+		r.linkMode.SetText("Sélectionner le texte")
+		r.linkMode.Show()
+	}
+	r.meta.Refresh()
+	r.body.Refresh()
+}
+
+// refreshLinks : préférence des liens changée (Propriétés du compte) ; le
+// message affiché suit tout de suite.
+func (r *messageReader) refreshLinks(sess *account.Session) {
+	on := sess != nil && sess.ClickableLinks()
+	if on == r.links {
+		return
+	}
+	r.links, r.selecting = on, false
+	r.renderBody()
 }

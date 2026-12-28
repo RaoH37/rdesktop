@@ -42,6 +42,7 @@ type Session struct {
 	syncResched chan struct{}   // SetSyncInterval → Loop
 	syncEvery   atomic.Int64    // intervalle (time.Duration) ; 0 : défaut
 	directDel   atomic.Bool     // préférence PrefDirectDelete
+	links       atomic.Bool     // préférence PrefClickableLinks
 	domainColor atomic.Value    // string, préférence PrefDomainColor (absente : défaut)
 	engine      *appsync.Engine // nil sans synchronisation
 }

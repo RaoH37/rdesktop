@@ -349,6 +349,32 @@ func TestDirectDeletePref(t *testing.T) {
 	}
 }
 
+func TestClickableLinksPref(t *testing.T) {
+	s, _ := newService(t)
+	ctx := context.Background()
+	sess := create(t, s, alice)
+	if sess.ClickableLinks() {
+		t.Fatal("par défaut : liens non cliquables attendus")
+	}
+	if err := sess.SetClickableLinks(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	id := sess.Account.ID
+	sess.Close()
+
+	sess, err := s.Unlock(ctx, id, alice.Password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	if !sess.ClickableLinks() {
+		t.Fatal("après réouverture : liens cliquables attendus")
+	}
+	if err := sess.SetClickableLinks(ctx, false); err != nil || sess.ClickableLinks() {
+		t.Fatalf("désactivation : %v", err)
+	}
+}
+
 func TestDomainColorPref(t *testing.T) {
 	s, _ := newService(t)
 	ctx := context.Background()
