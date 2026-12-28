@@ -414,6 +414,9 @@ et la placer dans `testdata/`.
 - Opérations lentes depuis l'UI : helper `background(timeout, work, done)` (`internal/ui/app.go`).
 - Vérifier un écran sans affichage : `fyne.io/fyne/v2/test` + `Canvas().Capture()` vers un PNG.
 - Aucune opération bloquante (réseau, grosse requête SQL) sur le thread UI.
+- La traduction française de Fyne est incomplète (« (Select one) » de `widget.Select`, « Untitled »…) : chaque
+  chaîne absente écrit « Translation failure » dans la console. Les compléter dans `internal/ui/translations/fr.json`
+  (chargé au lancement par `addTranslations`).
 - Police : la police système est chargée au lancement. Une police variable ne rend pas le gras (limite connue) :
   `boldLabel` (`internal/ui/boldlabel.go`, expéditeur et objet des non lus dans la liste) trace alors le texte deux fois,
   décalé d'un pixel (faux gras, `themeHasBold`).

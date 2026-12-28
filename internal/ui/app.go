@@ -51,6 +51,7 @@ type controller struct {
 // Run affiche l'application et bloque jusqu'à la fermeture de la fenêtre.
 func Run(svc *account.Service) {
 	a := app.NewWithID(appID)
+	addTranslations()
 	th := newAppTheme(loadUISettings(context.Background(), svc))
 	a.Settings().SetTheme(th)
 
